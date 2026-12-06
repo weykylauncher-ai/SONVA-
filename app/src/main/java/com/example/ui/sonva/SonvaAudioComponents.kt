@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -292,9 +293,8 @@ fun SonvaMetalSwitch(
   modifier: Modifier = Modifier,
 ) {
   val strings = LocalSonvaAudioStrings.current
-  val trackWidth = 66.dp
-  val trackHeight = 30.dp
-  val thumbSize = 24.dp
+  val outerW = 70.dp
+  val outerH = 34.dp
 
   Box(
     modifier = modifier
@@ -306,55 +306,117 @@ fun SonvaMetalSwitch(
       },
     contentAlignment = Alignment.Center,
   ) {
+    // Outer chamfered recessed oval bezel (Image 4)
     Box(
       modifier = Modifier
-        .width(trackWidth)
-        .height(trackHeight)
+        .width(outerW)
+        .height(outerH)
         .clip(RoundedCornerShape(50))
         .background(
-          Brush.verticalGradient(listOf(palette.slotTrackDark, palette.panelDark)),
+          Brush.verticalGradient(
+            0.0f to Color(0xFF1D232A),
+            0.5f to Color(0xFF4B5560),
+            1.0f to Color(0xFFA8B4C0).copy(alpha = 0.72f),
+          ),
         )
-        .border(
-          1.dp,
-          if (checked) palette.borderHighlight.copy(alpha = 0.55f) else palette.borderLowlight,
-          RoundedCornerShape(50),
-        )
-        .padding(horizontal = 3.dp),
-      contentAlignment = Alignment.CenterStart,
+        .padding(3.dp),
     ) {
-      if (checked) {
-        Text(
-          text = strings.switchOn,
-          color = palette.accentIce,
-          fontSize = 11.sp,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(start = 8.dp),
-        )
-      } else {
-        Text(
-          text = strings.switchOff,
-          color = palette.textSecondary.copy(alpha = 0.72f),
-          fontSize = 10.sp,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier
-            .align(Alignment.CenterEnd)
-            .padding(end = 7.dp),
-        )
-      }
-
+      // Inner recessed capsule cavity
       Box(
         modifier = Modifier
-          .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
-          .size(thumbSize)
-          .shadow(4.dp, CircleShape)
-          .clip(CircleShape)
+          .fillMaxSize()
+          .clip(RoundedCornerShape(50))
           .background(
-            Brush.radialGradient(
-              listOf(Color.White, palette.knobCapHighlight, palette.metalMid, palette.metalDark),
-            ),
+            if (checked) {
+              Brush.verticalGradient(
+                0.0f to lerp(palette.accent, Color.Black, 0.35f),
+                0.35f to palette.accent,
+                1.0f to palette.accentIce,
+              )
+            } else {
+              Brush.verticalGradient(
+                0.0f to Color(0xFF0E1217),
+                0.45f to Color(0xFF1F262E),
+                1.0f to Color(0xFF2D353F),
+              )
+            },
           )
-          .border(0.8.dp, Color.White.copy(alpha = 0.8f), CircleShape),
-      )
+          .border(
+            width = 0.8.dp,
+            brush = Brush.verticalGradient(
+              listOf(
+                Color.Black.copy(alpha = 0.75f),
+                Color.White.copy(alpha = if (checked) 0.45f else 0.18f),
+              ),
+            ),
+            shape = RoundedCornerShape(50),
+          )
+          .padding(horizontal = 2.dp),
+      ) {
+        if (checked) {
+          Text(
+            text = strings.switchOn,
+            color = if (palette.accent.luminance() > 0.58f) Color(0xFF161D24) else Color.White.copy(alpha = 0.92f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.4.sp,
+            modifier = Modifier
+              .align(Alignment.CenterStart)
+              .padding(start = 9.dp),
+          )
+        } else {
+          Text(
+            text = strings.switchOff,
+            color = Color(0xFF9AA5B1),
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.3.sp,
+            modifier = Modifier
+              .align(Alignment.CenterEnd)
+              .padding(end = 8.dp),
+          )
+        }
+
+        // 3D domed spherical thumb cap with inner track shadow & top-left specular catchlight
+        Canvas(
+          modifier = Modifier
+            .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
+            .size(24.dp),
+        ) {
+          val r = size.minDimension / 2f
+          val center = Offset(size.width / 2f, size.height / 2f)
+          // Cast shadow inside track
+          drawCircle(
+            color = Color.Black.copy(alpha = 0.52f),
+            radius = r,
+            center = Offset(center.x + if (checked) -2.dp.toPx() else 2.dp.toPx(), center.y + 1.5.dp.toPx()),
+          )
+          // Spherical ceramic-metal body
+          drawCircle(
+            brush = Brush.radialGradient(
+              colorStops = arrayOf(
+                0.0f to Color.White,
+                0.28f to Color(0xFFEFF4F8),
+                0.68f to Color(0xFFBAC4CE),
+                1.0f to Color(0xFF707B86),
+              ),
+              center = Offset(center.x - r * 0.28f, center.y - r * 0.28f),
+              radius = r * 1.45f,
+            ),
+            radius = r - 0.5.dp.toPx(),
+            center = center,
+          )
+          // Rim specular edge
+          drawCircle(
+            brush = Brush.verticalGradient(
+              listOf(Color.White.copy(alpha = 0.92f), Color(0xFF454E58)),
+            ),
+            radius = r - 0.5.dp.toPx(),
+            center = center,
+            style = Stroke(width = 0.9.dp.toPx()),
+          )
+        }
+      }
     }
   }
 }
@@ -738,100 +800,167 @@ fun VerticalFaderSlider(
     contentAlignment = Alignment.Center,
   ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
-      val topPad = 12.dp.toPx()
+      val topPad = 14.dp.toPx()
       trackHeightPx = (size.height - 2f * topPad).coerceAtLeast(1f)
-      val trackW = 6.5.dp.toPx()
+      val trackW = 5.5.dp.toPx()
       val centerX = size.width / 2f
       val bottomY = topPad + trackHeightPx
-      val zeroY = topPad + trackHeightPx * 0.5f
       val thumbY = topPad + (1f - normalized) * trackHeightPx
 
-      // Full recessed dark black fader slot
+      // Recessed calibration tick marks flanking the fader channel (Images 3 & 5)
+      val tickCount = 16
+      for (t in 0..tickCount) {
+        val ty = topPad + (t.toFloat() / tickCount) * trackHeightPx
+        val isMajor = t == 0 || t == tickCount / 2 || t == tickCount
+        val innerX = trackW / 2f + 2.dp.toPx()
+        val outerX = innerX + if (isMajor) 6.5.dp.toPx() else 3.8.dp.toPx()
+        val darkColor = Color.Black.copy(alpha = if (isMajor) 0.45f else 0.25f)
+        val lightColor = Color.White.copy(alpha = if (isMajor) 0.22f else 0.10f)
+        val strokeW = if (isMajor) 1.dp.toPx() else 0.7.dp.toPx()
+        drawLine(darkColor, Offset(centerX - outerX, ty), Offset(centerX - innerX, ty), strokeW)
+        drawLine(lightColor, Offset(centerX - outerX, ty + 0.8.dp.toPx()), Offset(centerX - innerX, ty + 0.8.dp.toPx()), 0.5.dp.toPx())
+        drawLine(darkColor, Offset(centerX + innerX, ty), Offset(centerX + outerX, ty), strokeW)
+        drawLine(lightColor, Offset(centerX + innerX, ty + 0.8.dp.toPx()), Offset(centerX + outerX, ty + 0.8.dp.toPx()), 0.5.dp.toPx())
+      }
+
+      // Deep machined vertical fader slot (Image 3 & 5)
       drawRoundRect(
-        color = palette.slotTrackDark,
+        brush = Brush.horizontalGradient(
+          0.0f to Color(0xFF06080B),
+          0.5f to Color(0xFF14181D),
+          1.0f to Color(0xFF090C10),
+          startX = centerX - trackW / 2f,
+          endX = centerX + trackW / 2f,
+        ),
         topLeft = Offset(centerX - trackW / 2f, topPad),
         size = Size(trackW, trackHeightPx),
         cornerRadius = CornerRadius(trackW / 2f),
       )
 
-      // Subtle outer rim around the dark fader slot
+      // Slot bevel rim
       drawRoundRect(
-        color = palette.borderHighlight.copy(alpha = 0.18f),
+        brush = Brush.verticalGradient(
+          listOf(Color.Black.copy(alpha = 0.7f), Color.White.copy(alpha = 0.22f)),
+        ),
         topLeft = Offset(centerX - trackW / 2f, topPad),
         size = Size(trackW, trackHeightPx),
         style = Stroke(width = 0.8.dp.toPx()),
         cornerRadius = CornerRadius(trackW / 2f),
       )
 
-      // Center 0 dB tick mark
-      drawLine(
-        color = palette.borderHighlight.copy(alpha = 0.45f),
-        start = Offset(centerX - 7.dp.toPx(), zeroY),
-        end = Offset(centerX + 7.dp.toPx(), zeroY),
-        strokeWidth = 1.dp.toPx(),
-      )
-
-      // Glowing icy accent bar filling from bottom (-12 dB) up to the fader cap (as in reference image)
+      // Glowing illuminated lower slot + soft bloom bleeding onto steel (Image 5)
       val glowH = (bottomY - thumbY).coerceAtLeast(0f)
-      if (glowH > 1f) {
+      if (glowH > 1.5f) {
+        drawRoundRect(
+          color = palette.accent.copy(alpha = 0.22f),
+          topLeft = Offset(centerX - trackW * 1.15f, thumbY),
+          size = Size(trackW * 2.3f, glowH + 1.5.dp.toPx()),
+          cornerRadius = CornerRadius(trackW),
+        )
+        drawRoundRect(
+          color = palette.accentIce.copy(alpha = 0.42f),
+          topLeft = Offset(centerX - trackW * 0.65f, thumbY),
+          size = Size(trackW * 1.3f, glowH),
+          cornerRadius = CornerRadius(trackW * 0.65f),
+        )
         drawRoundRect(
           brush = Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.92f), palette.accentIce, palette.accent),
+            colors = listOf(Color.White, palette.accentIce, palette.accent),
             startY = thumbY,
             endY = bottomY,
           ),
-          topLeft = Offset(centerX - (trackW * 0.72f) / 2f, thumbY),
-          size = Size(trackW * 0.72f, glowH),
-          cornerRadius = CornerRadius(trackW / 2f),
+          topLeft = Offset(centerX - trackW * 0.38f, thumbY),
+          size = Size(trackW * 0.76f, glowH),
+          cornerRadius = CornerRadius(trackW * 0.4f),
         )
       }
 
-      // Beveled chrome metallic fader cap with 3 dark horizontal grip grooves
+      // 3D Sculpted Machined Fader Saddle Cap (Images 3 & 5)
       val capW = 22.dp.toPx()
-      val capH = 24.dp.toPx()
+      val capH = 26.dp.toPx()
+      val capLeft = centerX - capW / 2f
       val capTop = thumbY - capH / 2f
+      val capCorner = CornerRadius(2.5.dp.toPx())
+
+      // Soft directional cast shadow to bottom-right onto steel
       drawRoundRect(
-        color = Color.Black.copy(alpha = 0.45f),
-        topLeft = Offset(centerX - capW / 2f, capTop + 2.dp.toPx()),
+        color = Color.Black.copy(alpha = 0.34f),
+        topLeft = Offset(capLeft + 3.dp.toPx(), capTop + 4.dp.toPx()),
         size = Size(capW, capH),
         cornerRadius = CornerRadius(3.5.dp.toPx()),
       )
       drawRoundRect(
-        brush = Brush.verticalGradient(
-          0.0f to Color(0xFFF1F5F8),
-          0.25f to Color(0xFFC5CFD9),
-          0.65f to Color(0xFF919CA8),
-          1.0f to Color(0xFF5D6772),
-        ),
-        topLeft = Offset(centerX - capW / 2f, capTop),
+        color = Color.Black.copy(alpha = 0.56f),
+        topLeft = Offset(capLeft + 1.4.dp.toPx(), capTop + 2.dp.toPx()),
         size = Size(capW, capH),
-        cornerRadius = CornerRadius(3.5.dp.toPx()),
-      )
-      drawRoundRect(
-        brush = Brush.verticalGradient(
-          listOf(Color.White.copy(alpha = 0.9f), palette.borderLowlight.copy(alpha = 0.85f)),
-        ),
-        topLeft = Offset(centerX - capW / 2f, capTop),
-        size = Size(capW, capH),
-        style = Stroke(width = 1.dp.toPx()),
-        cornerRadius = CornerRadius(3.5.dp.toPx()),
+        cornerRadius = capCorner,
       )
 
-      for (r in -1..1) {
-        val lineY = thumbY + r * 4.5.dp.toPx()
+      // Concave metallic saddle profile (top bright chamfer -> ribbed concave grip -> bottom bevel)
+      drawRoundRect(
+        brush = Brush.verticalGradient(
+          0.00f to Color(0xFFFAFDFE),
+          0.14f to Color(0xFFD0D9E2),
+          0.22f to Color(0xFF5D6670),
+          0.32f to Color(0xFFA7B1BC),
+          0.42f to Color(0xFF4C555F),
+          0.50f to Color(0xFF1F252C),
+          0.58f to Color(0xFF5D6670),
+          0.70f to Color(0xFFB3BDC8),
+          0.84f to Color(0xFFE7EEF4),
+          0.93f to Color(0xFF8C96A1),
+          1.00f to Color(0xFF394048),
+          startY = capTop,
+          endY = capTop + capH,
+        ),
+        topLeft = Offset(capLeft, capTop),
+        size = Size(capW, capH),
+        cornerRadius = capCorner,
+      )
+
+      // Crisp left/top light bevel and bottom/right dark edge
+      drawRoundRect(
+        brush = Brush.linearGradient(
+          colors = listOf(Color.White.copy(alpha = 0.92f), Color(0xFF282F36)),
+          start = Offset(capLeft, capTop),
+          end = Offset(capLeft + capW, capTop + capH),
+        ),
+        topLeft = Offset(capLeft, capTop),
+        size = Size(capW, capH),
+        style = Stroke(width = 0.9.dp.toPx()),
+        cornerRadius = capCorner,
+      )
+
+      // Machined horizontal grip grooves + razor-sharp center index line (Image 3)
+      val grooveOffsets = listOf(-6.5f, -3.5f, 3.5f, 6.5f)
+      grooveOffsets.forEach { offsetDp ->
+        val gy = thumbY + offsetDp.dp.toPx()
         drawLine(
-          color = Color(0xFF2B323A),
-          start = Offset(centerX - 6.5.dp.toPx(), lineY),
-          end = Offset(centerX + 6.5.dp.toPx(), lineY),
-          strokeWidth = 1.5.dp.toPx(),
+          color = Color(0xFF2A3139),
+          start = Offset(capLeft + 1.5.dp.toPx(), gy),
+          end = Offset(capLeft + capW - 1.5.dp.toPx(), gy),
+          strokeWidth = 0.9.dp.toPx(),
         )
         drawLine(
-          color = Color.White.copy(alpha = 0.45f),
-          start = Offset(centerX - 6.5.dp.toPx(), lineY + 1.2.dp.toPx()),
-          end = Offset(centerX + 6.5.dp.toPx(), lineY + 1.2.dp.toPx()),
-          strokeWidth = 0.7.dp.toPx(),
+          color = Color.White.copy(alpha = 0.38f),
+          start = Offset(capLeft + 1.5.dp.toPx(), gy + 0.8.dp.toPx()),
+          end = Offset(capLeft + capW - 1.5.dp.toPx(), gy + 0.8.dp.toPx()),
+          strokeWidth = 0.6.dp.toPx(),
         )
       }
+      // Crisp center index line across the saddle
+      drawLine(
+        color = Color(0xFF14181E),
+        start = Offset(capLeft + 0.8.dp.toPx(), thumbY - 0.5.dp.toPx()),
+        end = Offset(capLeft + capW - 0.8.dp.toPx(), thumbY - 0.5.dp.toPx()),
+        strokeWidth = 1.6.dp.toPx(),
+      )
+      drawLine(
+        color = Color.White.copy(alpha = 0.55f),
+        start = Offset(capLeft + 0.8.dp.toPx(), thumbY + 0.9.dp.toPx()),
+        end = Offset(capLeft + capW - 0.8.dp.toPx(), thumbY + 0.9.dp.toPx()),
+        strokeWidth = 0.7.dp.toPx(),
+      )
     }
   }
 }
@@ -862,7 +991,7 @@ fun SonvaRotaryKnob(
 
   Box(
     modifier = modifier
-      .size(knobSize + 18.dp)
+      .size(knobSize + 24.dp)
       .alpha(if (enabled) 1f else 0.45f)
       .semantics {
         contentDescription = contentDescriptionText
@@ -911,99 +1040,126 @@ fun SonvaRotaryKnob(
     Canvas(modifier = Modifier.fillMaxSize()) {
       val radius = knobSize.toPx() / 2f
       val center = Offset(size.width / 2f, size.height / 2f)
-      val arcStroke = 4.dp.toPx()
-      val arcInset = 4.5.dp.toPx()
-      val arcSize = Size(size.width - arcInset * 2, size.height - arcInset * 2)
 
-      // Dark circular recessed well behind the metallic dial (visible in Image 1 & 2)
-      drawCircle(
-        color = palette.slotTrackDark,
-        radius = radius + 6.dp.toPx(),
-        center = center,
-      )
-      drawCircle(
-        color = palette.borderHighlight.copy(alpha = 0.28f),
-        radius = radius + 6.5.dp.toPx(),
-        center = center,
-        style = Stroke(width = 1.dp.toPx()),
-      )
+      // 1. Segmented radial LED meter ticks around the knob (Image 2)
+      val totalTicks = if (bipolarFromCenter) 15 else 28
+      val tickInnerR = radius + 6.5.dp.toPx()
+      val tickOuterR = radius + 11.dp.toPx()
+      val tickStroke = if (knobSize < 64.dp) 2.2.dp.toPx() else 2.6.dp.toPx()
 
-      // Unlit circular track inside well
-      drawArc(
-        color = Color(0xFF1A2026),
-        startAngle = startAngleDeg,
-        sweepAngle = sweepAngleDeg,
-        useCenter = false,
-        topLeft = Offset(arcInset, arcInset),
-        size = arcSize,
-        style = Stroke(width = arcStroke, cap = StrokeCap.Round),
-      )
+      for (i in 0 until totalTicks) {
+        val segFrac = i.toFloat() / (totalTicks - 1).coerceAtLeast(1)
+        val angleRad = Math.toRadians((startAngleDeg + segFrac * sweepAngleDeg).toDouble())
+        val cosA = cos(angleRad).toFloat()
+        val sinA = sin(angleRad).toFloat()
+        val p0 = Offset(center.x + cosA * tickInnerR, center.y + sinA * tickInnerR)
+        val p1 = Offset(center.x + cosA * tickOuterR, center.y + sinA * tickOuterR)
 
-      // Glowing outer arc with soft aura
-      if (bipolarFromCenter) {
-        val midAngle = startAngleDeg + sweepAngleDeg * 0.5f
-        val signedSweep = (fraction - 0.5f) * sweepAngleDeg
-        if (abs(signedSweep) > 0.5f) {
-          drawArc(
-            color = indicatorColor.copy(alpha = 0.32f),
-            startAngle = midAngle,
-            sweepAngle = signedSweep,
-            useCenter = false,
-            topLeft = Offset(arcInset, arcInset),
-            size = arcSize,
-            style = Stroke(width = arcStroke * 2.1f, cap = StrokeCap.Round),
+        val isLit = if (bipolarFromCenter) {
+          val minF = minOf(0.5f, fraction)
+          val maxF = maxOf(0.5f, fraction)
+          val isCenterSeg = i == totalTicks / 2
+          isCenterSeg || (segFrac in minF..maxF && abs(fraction - 0.5f) > 0.02f)
+        } else {
+          fraction > 0.01f && segFrac <= fraction + 0.015f
+        }
+
+        if (isLit) {
+          // Soft LED bloom halo
+          drawLine(
+            color = indicatorColor.copy(alpha = 0.36f),
+            start = p0,
+            end = p1,
+            strokeWidth = tickStroke * 2.1f,
+            cap = StrokeCap.Butt,
           )
-          drawArc(
-            color = indicatorColor,
-            startAngle = midAngle,
-            sweepAngle = signedSweep,
-            useCenter = false,
-            topLeft = Offset(arcInset, arcInset),
-            size = arcSize,
-            style = Stroke(width = arcStroke, cap = StrokeCap.Round),
+          // Bright electric LED segment
+          drawLine(
+            color = lerp(arcEndColor, indicatorColor, segFrac),
+            start = p0,
+            end = p1,
+            strokeWidth = tickStroke,
+            cap = StrokeCap.Butt,
+          )
+        } else {
+          // Recessed unlit dark notch + subtle bottom edge highlight
+          drawLine(
+            color = Color(0xFF0E1216),
+            start = p0,
+            end = p1,
+            strokeWidth = tickStroke,
+            cap = StrokeCap.Butt,
+          )
+          drawLine(
+            color = Color.White.copy(alpha = 0.08f),
+            start = Offset(p0.x, p0.y + 0.7.dp.toPx()),
+            end = Offset(p1.x, p1.y + 0.7.dp.toPx()),
+            strokeWidth = 0.6.dp.toPx(),
           )
         }
-      } else if (fraction > 0.005f) {
-        drawArc(
-          color = indicatorColor.copy(alpha = 0.30f),
-          startAngle = startAngleDeg,
-          sweepAngle = sweepAngleDeg * fraction,
-          useCenter = false,
-          topLeft = Offset(arcInset, arcInset),
-          size = arcSize,
-          style = Stroke(width = arcStroke * 2.1f, cap = StrokeCap.Round),
+      }
+
+      // Start & end small calibration dots (Image 2)
+      listOf(startAngleDeg - 7f to (fraction > 0.01f || bipolarFromCenter), startAngleDeg + sweepAngleDeg + 7f to (fraction > 0.98f)).forEach { (dotDeg, lit) ->
+        val dotRad = Math.toRadians(dotDeg.toDouble())
+        val dotCenter = Offset(
+          center.x + cos(dotRad).toFloat() * (tickInnerR + 2.dp.toPx()),
+          center.y + sin(dotRad).toFloat() * (tickInnerR + 2.dp.toPx()),
         )
-        drawArc(
-          brush = Brush.sweepGradient(colors = listOf(arcEndColor, indicatorColor, Color.White)),
-          startAngle = startAngleDeg,
-          sweepAngle = sweepAngleDeg * fraction,
-          useCenter = false,
-          topLeft = Offset(arcInset, arcInset),
-          size = arcSize,
-          style = Stroke(width = arcStroke, cap = StrokeCap.Round),
+        drawCircle(
+          color = if (lit) indicatorColor else Color(0xFF101419),
+          radius = 1.6.dp.toPx(),
+          center = dotCenter,
         )
       }
 
-      // Drop shadow under machined knob
+      // 2. Deep sunken circular well & cast shadow (Image 2)
       drawCircle(
-        color = Color.Black.copy(alpha = 0.55f),
-        radius = radius + 1.dp.toPx(),
-        center = Offset(center.x, center.y + 2.dp.toPx()),
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFF06080B), Color(0xFF151A20), Color(0xFF252C34)),
+          center = center,
+          radius = radius + 5.dp.toPx(),
+        ),
+        radius = radius + 4.8.dp.toPx(),
+        center = center,
+      )
+      drawCircle(
+        color = Color.Black.copy(alpha = 0.65f),
+        radius = radius + 2.dp.toPx(),
+        center = Offset(center.x + 2.dp.toPx(), center.y + 3.dp.toPx()),
       )
 
-      // Conical brushed-aluminum face (classic 4-quadrant lathe shine seen in Image 1 & 2)
+      // 3. Glowing cyan/accent rim halo hugging the knob circumference (Image 2)
+      val haloActive = if (bipolarFromCenter) abs(fraction - 0.5f) > 0.02f else fraction > 0.01f
+      val rimAlpha = if (haloActive) 0.92f else 0.34f
+      drawCircle(
+        color = indicatorColor.copy(alpha = if (haloActive) 0.30f else 0.10f),
+        radius = radius + 1.4.dp.toPx(),
+        center = center,
+        style = Stroke(width = 4.5.dp.toPx()),
+      )
+      drawCircle(
+        color = indicatorColor.copy(alpha = rimAlpha),
+        radius = radius + 0.5.dp.toPx(),
+        center = center,
+        style = Stroke(width = 1.6.dp.toPx()),
+      )
+
+      // 4. Conical spun-metal brushed aluminum dial face (Image 1 & Image 2)
       drawCircle(
         brush = Brush.sweepGradient(
           colorStops = arrayOf(
-            0.00f to Color(0xFF6B7682),
-            0.12f to Color(0xFFDCE4EC),
-            0.25f to Color(0xFF8C97A3),
-            0.38f to Color(0xFF535D67),
-            0.50f to Color(0xFF6A7581),
-            0.62f to Color(0xFFE7EEF4),
-            0.75f to Color(0xFF9AA5B1),
-            0.88f to Color(0xFF525B65),
-            1.00f to Color(0xFF6B7682),
+            0.00f to Color(0xFF606871),
+            0.09f to Color(0xFFC3CBD3),
+            0.15f to Color(0xFFFAFDFE),
+            0.23f to Color(0xFF9EA7B1),
+            0.36f to Color(0xFF4D545D),
+            0.50f to Color(0xFF6C747E),
+            0.60f to Color(0xFFC0C8D0),
+            0.66f to Color(0xFFFAFDFE),
+            0.75f to Color(0xFF8F98A2),
+            0.88f to Color(0xFF485058),
+            1.00f to Color(0xFF606871),
           ),
           center = center,
         ),
@@ -1011,44 +1167,52 @@ fun SonvaRotaryKnob(
         center = center,
       )
 
-      // Subtle inner circular sheen
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent, Color.Black.copy(alpha = 0.18f)),
+      // Concentric lathe-turned spun-metal micro-grooves (Image 1)
+      var ringR = 3.dp.toPx()
+      var ringIdx = 0
+      val ringStep = 1.7.dp.toPx()
+      while (ringR < radius - 1.5.dp.toPx()) {
+        drawCircle(
+          color = if (ringIdx % 2 == 0) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.09f),
+          radius = ringR,
           center = center,
-          radius = radius,
-        ),
-        radius = radius,
-        center = center,
-      )
+          style = Stroke(width = 0.65.dp.toPx()),
+        )
+        ringR += ringStep
+        ringIdx++
+      }
 
-      // Machined chrome edge bevel
+      // Machined beveled outer aluminum rim
       drawCircle(
-        brush = Brush.verticalGradient(
-          listOf(Color.White.copy(alpha = 0.92f), Color(0xFF3A424B)),
+        brush = Brush.linearGradient(
+          colors = listOf(Color.White.copy(alpha = 0.95f), Color(0xFF39414A)),
+          start = Offset(center.x - radius, center.y - radius),
+          end = Offset(center.x + radius, center.y + radius),
         ),
         radius = radius - 0.6.dp.toPx(),
         center = center,
-        style = Stroke(width = 1.6.dp.toPx()),
+        style = Stroke(width = 1.3.dp.toPx()),
       )
 
-      // Glowing indicator slot near rim with soft halo + bright center core
+      // 5. Recessed CNC-engraved dark pointer slot near the rim (Image 2)
       rotate(degrees = currentAngle, pivot = center) {
-        val start = Offset(center.x + radius * 0.42f, center.y)
-        val end = Offset(center.x + radius * 0.84f, center.y)
+        val start = Offset(center.x + radius * 0.44f, center.y)
+        val end = Offset(center.x + radius * 0.95f, center.y)
+        // Subtle light chamfer beside the milled notch
         drawLine(
-          color = indicatorColor.copy(alpha = 0.45f),
-          start = start,
-          end = end,
-          strokeWidth = 6.5.dp.toPx(),
-          cap = StrokeCap.Round,
+          color = Color.White.copy(alpha = 0.45f),
+          start = Offset(start.x, start.y + 0.9.dp.toPx()),
+          end = Offset(end.x, end.y + 0.9.dp.toPx()),
+          strokeWidth = 1.2.dp.toPx(),
+          cap = StrokeCap.Butt,
         )
+        // Dark machined indicator notch
         drawLine(
-          color = lerp(indicatorColor, Color.White, 0.45f),
+          color = Color(0xFF151A20),
           start = start,
           end = end,
-          strokeWidth = 3.2.dp.toPx(),
-          cap = StrokeCap.Round,
+          strokeWidth = 2.6.dp.toPx(),
+          cap = StrokeCap.Butt,
         )
       }
     }
