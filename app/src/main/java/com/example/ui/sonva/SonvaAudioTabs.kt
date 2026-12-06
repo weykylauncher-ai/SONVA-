@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -85,6 +86,7 @@ fun EqualizerTabContent(
   onSaveCustomPreset: () -> Unit,
   onResetEqualizer: () -> Unit,
   modifier: Modifier = Modifier,
+  sliderHeight: Dp = 178.dp,
 ) {
   val strings = LocalSonvaAudioStrings.current
   val pegelStrings = LocalPegelStrings.current
@@ -104,10 +106,12 @@ fun EqualizerTabContent(
     modifier = modifier
       .fillMaxWidth()
       .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(18.dp))
-      .padding(horizontal = 12.dp, vertical = 12.dp),
+      .padding(horizontal = 10.dp, vertical = 12.dp),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -147,7 +151,7 @@ fun EqualizerTabContent(
     ) {
       Column(
         modifier = Modifier
-          .height(178.dp)
+          .height(sliderHeight)
           .padding(vertical = 8.dp, horizontal = 2.dp),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.End,
@@ -175,7 +179,7 @@ fun EqualizerTabContent(
         )
       }
 
-      Spacer(modifier = Modifier.width(4.dp))
+      Spacer(modifier = Modifier.width(3.dp))
 
       Row(
         modifier = Modifier.weight(1f),
@@ -196,6 +200,7 @@ fun EqualizerTabContent(
               gainStateText = pegelStrings.eqGainState(gainText),
               palette = palette,
               onValueChange = { newValue -> onBandGainChange(bandIndex, newValue) },
+              sliderHeight = sliderHeight,
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("sonva_eq_band_$bandIndex"),
@@ -221,7 +226,7 @@ fun EqualizerTabContent(
 
     Row(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       quickPresets.forEach { (presetId, label) ->
         val isSelected = state.presetId == presetId
@@ -303,7 +308,7 @@ private fun SonvaBottomSlotButton(
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       textAlign = TextAlign.Center,
-      modifier = Modifier.padding(horizontal = 3.dp),
+      modifier = Modifier.padding(horizontal = 2.dp),
     )
   }
 }
@@ -363,6 +368,7 @@ fun KnobsTabContent(
   onMasterVolumeChange: (Int) -> Unit,
   onSelectReverb: (ReverbRoom) -> Unit,
   modifier: Modifier = Modifier,
+  availableHeight: Dp = 580.dp,
 ) {
   val strings = LocalSonvaAudioStrings.current
   val pegelStrings = LocalPegelStrings.current
@@ -375,18 +381,26 @@ fun KnobsTabContent(
     }
   }
 
+  val extraH = (availableHeight - 580.dp).coerceAtLeast(0.dp)
+  val dynamicKnobSize = (72.dp + extraH * 0.12f).coerceIn(72.dp, 86.dp)
+  val subCardVerticalPad = (10.dp + extraH * 0.11f).coerceIn(10.dp, 22.dp)
+  val balanceVerticalPad = (10.dp + extraH * 0.08f).coerceIn(10.dp, 18.dp)
+  val reverbVerticalPad = (12.dp + extraH * 0.09f).coerceIn(12.dp, 22.dp)
+  val sectionGap = (10.dp + extraH * 0.06f).coerceIn(10.dp, 18.dp)
+
   Column(
     modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    verticalArrangement = Arrangement.spacedBy(sectionGap),
   ) {
-    // Outer metallic frame holding the 3 + 2 individual recessed sub-cards (Image 2)
+    // Outer metallic frame holding the 2x2 rotary knobs + full-width horizontal Balance bar
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(20.dp))
+        .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(18.dp))
         .padding(8.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      // Row 1: Bass Boost | Loudness
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -401,7 +415,8 @@ fun KnobsTabContent(
           minValue = 0f,
           maxValue = 100f,
           valueLabel = "$bassPct%",
-          knobSize = 58.dp,
+          knobSize = dynamicKnobSize,
+          verticalPadding = subCardVerticalPad,
           palette = palette,
           onValueChange = { onBassChange(it.coerceIn(0f, 100f)) },
           onDoubleTapReset = { onBassChange(0f) },
@@ -418,7 +433,8 @@ fun KnobsTabContent(
           minValue = 0f,
           maxValue = 100f,
           valueLabel = "$loudPct%",
-          knobSize = 58.dp,
+          knobSize = dynamicKnobSize,
+          verticalPadding = subCardVerticalPad,
           palette = palette,
           onValueChange = { onLoudnessChange(it.coerceIn(0f, 100f)) },
           onDoubleTapReset = { onLoudnessChange(0f) },
@@ -427,7 +443,16 @@ fun KnobsTabContent(
             .fillMaxHeight(),
           knobTag = "sonva_knob_loudness",
         )
+      }
 
+      // Row 2: Virtualizer | Master Volume
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+      ) {
         val virtPct = if (state.virtualizerOn) (state.virtualizerStrength * 100f).roundToInt() else 0
         SonvaKnobSubCard(
           title = strings.knobVirtualizer,
@@ -435,7 +460,8 @@ fun KnobsTabContent(
           minValue = 0f,
           maxValue = 100f,
           valueLabel = if (soundUi.virtualizerAvailable) "$virtPct%" else strings.effectUnavailableShort,
-          knobSize = 58.dp,
+          knobSize = dynamicKnobSize,
+          verticalPadding = subCardVerticalPad,
           enabled = soundUi.virtualizerAvailable,
           palette = palette,
           onValueChange = { onVirtualizerChange(it.coerceIn(0f, 100f)) },
@@ -445,87 +471,6 @@ fun KnobsTabContent(
             .fillMaxHeight(),
           knobTag = "sonva_knob_virtualizer",
         )
-      }
-
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(IntrinsicSize.Max),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.Top,
-      ) {
-        val balancePct = (abs(state.balance) * 100f).roundToInt()
-        val balanceText = when {
-          abs(state.balance) < 0.04f -> strings.balanceCenter
-          state.balance < 0f -> strings.balanceLeftPct(balancePct)
-          else -> strings.balanceRightPct(balancePct)
-        }
-        Column(
-          modifier = Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(14.dp), elevation = 4.dp)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          Text(
-            text = strings.knobBalance,
-            color = palette.textOnSteelTop,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Spacer(modifier = Modifier.height(6.dp))
-          Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.Center,
-          ) {
-            Text(
-              text = strings.balanceLeftShort,
-              color = palette.textOnSteelBottom,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(bottom = 4.dp),
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            SonvaRotaryKnob(
-              value = state.balance,
-              minValue = -1f,
-              maxValue = 1f,
-              palette = palette,
-              contentDescriptionText = strings.knobBalance,
-              valueStateText = balanceText,
-              startAngleDeg = -135f,
-              sweepAngleDeg = 90f,
-              bipolarFromCenter = true,
-              knobSize = 64.dp,
-              onDoubleTapReset = { onBalanceChange(0f) },
-              onValueChange = { raw ->
-                val snapped = if (abs(raw) < 0.04f) 0f else raw.coerceIn(-1f, 1f)
-                onBalanceChange(snapped)
-              },
-              modifier = Modifier.testTag("sonva_knob_balance"),
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            Text(
-              text = strings.balanceRightShort,
-              color = palette.textOnSteelBottom,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(bottom = 4.dp),
-            )
-          }
-          Spacer(modifier = Modifier.height(4.dp))
-          Text(
-            text = balanceText,
-            color = palette.textOnSteelBottom,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-          )
-        }
 
         val masterPct = soundUi.masterVolumePercent
         val isOver100 = soundUi.isOverMaxSafeVolume
@@ -535,11 +480,12 @@ fun KnobsTabContent(
           minValue = PegelSettings.MASTER_VOLUME_MIN_PERCENT.toFloat(),
           maxValue = PegelSettings.MASTER_VOLUME_MAX_PERCENT.toFloat(),
           valueLabel = "$masterPct%",
-          knobSize = 70.dp,
+          knobSize = dynamicKnobSize,
+          verticalPadding = subCardVerticalPad,
           valueColor = if (isOver100) palette.warningAccent else palette.textOnSteelBottom,
           indicatorColor = if (isOver100) palette.warningAccent else palette.accentIce,
           arcEndColor = if (isOver100) palette.warningAccent.copy(alpha = 0.72f) else palette.accent,
-          badgeText = if (isOver100) strings.masterVolumeOver100Badge(masterPct) else null,
+          badgeText = null,
           palette = palette,
           onDoubleTapReset = {
             onMasterVolumeChange(PegelSettings.MASTER_VOLUME_DEFAULT_PERCENT)
@@ -561,6 +507,75 @@ fun KnobsTabContent(
           knobTag = "sonva_knob_master_volume",
         )
       }
+
+      // Full-width horizontal Balance fader card
+      val balancePct = (abs(state.balance) * 100f).roundToInt()
+      val balanceText = when {
+        abs(state.balance) < 0.04f -> strings.balanceCenter
+        state.balance < 0f -> strings.balanceLeftPct(balancePct)
+        else -> strings.balanceRightPct(balancePct)
+      }
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(14.dp), elevation = 4.dp)
+          .padding(horizontal = 12.dp, vertical = balanceVerticalPad),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = strings.knobBalance,
+            color = palette.textOnSteelTop,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = balanceText,
+            color = palette.textOnSteelBottom,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            modifier = Modifier.testTag("sonva_knob_balance_label"),
+          )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = strings.balanceLeftShort,
+            color = palette.textOnSteelBottom,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          SonvaHorizontalBalanceSlider(
+            value = state.balance,
+            palette = palette,
+            contentDescriptionText = strings.knobBalance,
+            stateText = balanceText,
+            onDoubleTapReset = { onBalanceChange(0f) },
+            onValueChange = { snapped -> onBalanceChange(snapped) },
+            modifier = Modifier
+              .weight(1f)
+              .testTag("sonva_knob_balance"),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = strings.balanceRightShort,
+            color = palette.textOnSteelBottom,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
     }
 
     val reverbOn = state.reverb != ReverbRoom.NONE
@@ -570,7 +585,7 @@ fun KnobsTabContent(
       modifier = Modifier
         .fillMaxWidth()
         .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(18.dp))
-        .padding(vertical = 10.dp)
+        .padding(vertical = reverbVerticalPad)
         .testTag("sonva_reverb_card"),
     ) {
       Row(
@@ -592,7 +607,7 @@ fun KnobsTabContent(
             letterSpacing = 0.6.sp,
             maxLines = 1,
           )
-          Spacer(modifier = Modifier.width(14.dp))
+          Spacer(modifier = Modifier.width(12.dp))
           Text(
             text = pegelStrings.reverbName(effectiveRoom),
             color = palette.textOnSteelTop,
@@ -615,70 +630,60 @@ fun KnobsTabContent(
         )
       }
 
-      if (!soundUi.reverbAvailable) {
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-          text = pegelStrings.reverbGlobalHint,
-          color = palette.warningAccent,
-          fontSize = 11.sp,
-          modifier = Modifier
-            .padding(horizontal = 14.dp)
-            .testTag("sonva_reverb_unavailable_hint"),
-        )
-      }
-
       Spacer(modifier = Modifier.height(8.dp))
-      // Engraved horizontal seam divider (Image 2)
+      // Engraved horizontal seam divider
       Box(
         modifier = Modifier
           .fillMaxWidth()
           .height(1.dp)
-          .background(palette.borderLowlight.copy(alpha = 0.7f)),
+          .background(palette.borderLowlight.copy(alpha = 0.65f)),
       )
       Box(
         modifier = Modifier
           .fillMaxWidth()
           .height(1.dp)
-          .background(palette.borderHighlight.copy(alpha = 0.35f)),
+          .background(palette.borderHighlight.copy(alpha = 0.25f)),
       )
       Spacer(modifier = Modifier.height(10.dp))
 
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+          .padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         SONVA_REVERB_ROOMS.forEachIndexed { idx, room ->
           val number = idx + 1
           val isSelected = reverbOn && state.reverb == room
           val isRemembered = !reverbOn && lastSelectedRoom == room
+          val unselectedTop = lerp(palette.metalDark, palette.metalMid, 0.30f)
+          val unselectedBottom = lerp(palette.panelDark, palette.metalDark, 0.35f)
+          val selectedTop = lerp(palette.metalMid, palette.accentIce, 0.26f)
+          val selectedBottom = lerp(palette.panelDark, palette.accent, 0.22f)
           Box(
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
               .shadow(
-                elevation = if (isSelected) 8.dp else 3.dp,
+                elevation = if (isSelected) 3.dp else 1.5.dp,
                 shape = RoundedCornerShape(9.dp),
-                ambientColor = if (isSelected) palette.accentIce else Color.Black,
-                spotColor = if (isSelected) palette.accentIce else Color.Black,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
               )
               .clip(RoundedCornerShape(9.dp))
               .background(
                 if (isSelected) {
-                  Brush.radialGradient(
-                    colors = listOf(palette.accentIce.copy(alpha = 0.72f), palette.metalMid, palette.panelDark),
-                  )
+                  Brush.verticalGradient(listOf(selectedTop, selectedBottom))
                 } else {
-                  Brush.verticalGradient(listOf(palette.metalMid, palette.panelDark, palette.slotTrackDark))
+                  Brush.verticalGradient(listOf(unselectedTop, unselectedBottom))
                 },
               )
               .border(
                 width = if (isSelected) 1.2.dp else 1.dp,
                 color = when {
-                  isSelected -> palette.accentIce
-                  isRemembered -> palette.borderHighlight.copy(alpha = 0.55f)
-                  else -> palette.borderLowlight
+                  isSelected -> palette.accentIce.copy(alpha = 0.78f)
+                  isRemembered -> palette.borderHighlight.copy(alpha = 0.45f)
+                  else -> palette.borderLowlight.copy(alpha = 0.85f)
                 },
                 shape = RoundedCornerShape(9.dp),
               )
@@ -695,7 +700,7 @@ fun KnobsTabContent(
           ) {
             Text(
               text = number.toString(),
-              color = if (isSelected) Color.White else palette.textPrimary.copy(alpha = 0.85f),
+              color = if (isSelected) Color.White else palette.textPrimary.copy(alpha = 0.88f),
               fontSize = 15.sp,
               fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
               style = TextStyle(fontFeatureSettings = "tnum"),
@@ -725,12 +730,14 @@ private fun SonvaKnobSubCard(
   indicatorColor: Color = palette.accentIce,
   arcEndColor: Color = palette.accent,
   badgeText: String? = null,
+  verticalPadding: Dp = 10.dp,
 ) {
   Column(
     modifier = modifier
       .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(14.dp), elevation = 4.dp)
-      .padding(horizontal = 6.dp, vertical = 10.dp),
+      .padding(horizontal = 8.dp, vertical = verticalPadding),
     horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
   ) {
     Text(
       text = title,

@@ -1,7 +1,11 @@
 package com.example.ui.pegel
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -23,6 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,10 +36,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
@@ -53,6 +66,17 @@ import kotlinx.coroutines.launch
 /** Numbers that change in place keep their width (tabular figures). */
 val TextStyle.pegelTabular: TextStyle get() = copy(fontFeatureSettings = "tnum")
 
+@Immutable
+data class PegelMetallicStyle(
+  val cardTop: Color,
+  val cardMid: Color,
+  val cardBottom: Color,
+  val highlight: Color,
+  val lowlight: Color,
+)
+
+val LocalPegelMetallicStyle = staticCompositionLocalOf<PegelMetallicStyle?> { null }
+
 /** A titled Pegel card; [trailing] sits at the end of the title row. */
 @Composable
 fun PegelSectionCard(
@@ -63,13 +87,8 @@ fun PegelSectionCard(
   trailing: (@Composable () -> Unit)? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
-  Surface(
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
-    shape = MaterialTheme.shapes.large,
-    modifier = modifier
-      .fillMaxWidth()
-      .pegelSpringEntrance(index),
-  ) {
+  val metallic = LocalPegelMetallicStyle.current
+  val body: @Composable () -> Unit = {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
@@ -89,6 +108,54 @@ fun PegelSectionCard(
         trailing?.invoke()
       }
       content()
+    }
+  }
+
+  if (metallic != null) {
+    val cardShape = RoundedCornerShape(18.dp)
+    Box(
+      modifier = modifier
+        .fillMaxWidth()
+        .pegelSpringEntrance(index)
+        .shadow(6.dp, cardShape, ambientColor = Color.Black, spotColor = Color.Black)
+        .clip(cardShape)
+        .background(
+          Brush.verticalGradient(
+            0.0f to metallic.cardTop,
+            0.48f to metallic.cardMid,
+            1.0f to metallic.cardBottom,
+          ),
+        )
+        .drawWithCache {
+          val l1 = Color.White.copy(alpha = 0.08f)
+          val l2 = Color.Black.copy(alpha = 0.035f)
+          onDrawBehind {
+            val step = 2.5.dp.toPx()
+            var y = 0f
+            var i = 0
+            while (y < size.height) {
+              drawLine(if (i % 2 == 0) l1 else l2, Offset(0f, y), Offset(size.width, y), 1f)
+              y += step
+              i++
+            }
+          }
+        }
+        .border(
+          BorderStroke(1.2.dp, Brush.verticalGradient(listOf(metallic.highlight, metallic.lowlight))),
+          shape = cardShape,
+        ),
+    ) {
+      body()
+    }
+  } else {
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      shape = MaterialTheme.shapes.large,
+      modifier = modifier
+        .fillMaxWidth()
+        .pegelSpringEntrance(index),
+    ) {
+      body()
     }
   }
 }

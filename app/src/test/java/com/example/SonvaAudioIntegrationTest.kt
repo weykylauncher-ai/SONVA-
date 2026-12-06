@@ -16,10 +16,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -71,6 +74,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import kotlin.math.cos
+import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -237,7 +242,8 @@ class SonvaAudioIntegrationTest {
       composeRule.onNodeWithText(bandLabel(BAND_CENTERS_HZ[i])).performScrollTo().assertIsDisplayed()
     }
 
-    // Switch visualizer style via real callback
+    // Switch visualizer style via real callback inside dark display bay
+    composeRule.onNodeWithTag("sonva_viz_display_bay").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithTag("sonva_viz_style_audio_wave").performScrollTo().performClick()
     composeRule.waitForIdle()
     assertEquals(VisualizerStyle.AUDIO_WAVE, vizStyleFlow.value)
@@ -264,9 +270,10 @@ class SonvaAudioIntegrationTest {
     composeRule.onNodeWithTag("sonva_save_or_reset_btn").performScrollTo().performClick()
     awaitUi(soundVm.ui) { it.state.presetId == "flat" && it.state.gainsDb[3] == 0f }
 
-    // Open full Pegel preset sheet and pick Treble (outside the 5 quick-preset slots)
+    // Open metallic SONVA preset sheet and pick Treble (outside the 5 quick-preset slots)
     composeRule.onNodeWithTag("sonva_presets_sheet_btn").performScrollTo().performClick()
     composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sonva_metallic_preset_sheet").assertIsDisplayed()
     composeRule.onNodeWithTag("pegel_preset_item_treble").performClick()
     awaitUi(soundVm.ui) { it.state.presetId == "treble" }
   }
@@ -354,14 +361,19 @@ class SonvaAudioIntegrationTest {
 
     // Drive Bass, Loudness, Virtualizer, Balance, and Master Volume 145% via SetProgress
     composeRule.onNodeWithTag("sonva_knob_bass")
+      .performScrollTo()
       .performSemanticsAction(SemanticsActions.SetProgress) { it(75f) }
     composeRule.onNodeWithTag("sonva_knob_loudness")
+      .performScrollTo()
       .performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
     composeRule.onNodeWithTag("sonva_knob_virtualizer")
+      .performScrollTo()
       .performSemanticsAction(SemanticsActions.SetProgress) { it(65f) }
     composeRule.onNodeWithTag("sonva_knob_balance")
+      .performScrollTo()
       .performSemanticsAction(SemanticsActions.SetProgress) { it(-0.5f) }
     composeRule.onNodeWithTag("sonva_knob_master_volume")
+      .performScrollTo()
       .performSemanticsAction(SemanticsActions.SetProgress) { it(145f) }
 
     val updated = awaitUi(soundVm.ui) {
@@ -374,7 +386,8 @@ class SonvaAudioIntegrationTest {
     assertEquals(0.75f, updated.state.bassStrength, 0.02f)
     assertEquals(0.40f, updated.state.loudnessStrength, 0.02f)
     assertEquals(0.65f, updated.state.virtualizerStrength, 0.02f)
-    composeRule.onNodeWithTag("sonva_knob_master_volume_warning").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("sonva_knob_master_volume_label").performScrollTo().assertIsDisplayed()
+    composeRule.onAllNodesWithTag("sonva_knob_master_volume_warning").assertCountEquals(0)
 
     // Select Reverb room 5 (LARGE_HALL), toggle OFF -> NONE, toggle ON -> preserves LARGE_HALL!
     composeRule.onNodeWithTag("sonva_reverb_btn_5").performScrollTo().performClick()
@@ -386,13 +399,12 @@ class SonvaAudioIntegrationTest {
     composeRule.onNodeWithTag("sonva_reverb_switch").performScrollTo().performClick()
     awaitUi(soundVm.ui) { it.state.reverb == ReverbRoom.LARGE_HALL }
 
-    // Global mix unavailable reverb displays warning hint
+    // Global mix unavailable reverb does not display the warning explanation hint
     statusFlow.value = statusFlow.value.copy(
       chainStatus = ChainStatus(dynamics = true, virtualizer = true, reverb = false),
     )
-    composeRule.waitUntil(3_000) {
-      composeRule.onAllNodesWithTag("sonva_reverb_unavailable_hint").fetchSemanticsNodes().isNotEmpty()
-    }
+    composeRule.waitForIdle()
+    composeRule.onAllNodesWithTag("sonva_reverb_unavailable_hint").assertCountEquals(0)
   }
 
   @Test
@@ -489,6 +501,8 @@ class SonvaAudioIntegrationTest {
     composeRule.waitForIdle()
     // Root exists (opaque dark surface under COLORFUL mode) and MiniPlayer displays track & fires actions
     composeRule.onNodeWithTag("sonva_audio_screen_root").assertIsDisplayed()
+    composeRule.onAllNodesWithTag("sonva_circle_logo").assertCountEquals(1)
+    composeRule.onNodeWithTag("sonva_topbar_wordmark").assertIsDisplayed()
     composeRule.onNodeWithTag("mini_player_bar").assertIsDisplayed()
     composeRule.onNodeWithText("Nocturne in E").assertIsDisplayed()
     composeRule.onNodeWithTag("mini_play_pause_button").performClick()
@@ -500,14 +514,16 @@ class SonvaAudioIntegrationTest {
     assertEquals(1, prevClicks)
     assertEquals(1, openedPlayer)
 
-    // Open drawer -> verify exact 5 rows
+    // Open drawer -> verify exact 4 rows (Application Settings removed) & drawer branding
     composeRule.onNodeWithTag("sonva_drawer_menu_button").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sonva_drawer_panel").assertIsDisplayed()
+    composeRule.onAllNodesWithTag("sonva_circle_logo").assertCountEquals(2)
+    composeRule.onNodeWithTag("sonva_drawer_wordmark").assertIsDisplayed()
     composeRule.onNodeWithTag("sonva_drawer_profiles").assertIsDisplayed()
     composeRule.onNodeWithTag("sonva_drawer_pegel_audio_settings").assertIsDisplayed()
     composeRule.onNodeWithTag("sonva_drawer_backup_restore").assertIsDisplayed()
-    composeRule.onNodeWithTag("sonva_drawer_application_settings").assertIsDisplayed()
+    composeRule.onAllNodesWithTag("sonva_drawer_application_settings").assertCountEquals(0)
     composeRule.onNodeWithTag("sonva_drawer_help_about").assertIsDisplayed()
 
     // 1) Profiles sub-panel
@@ -548,14 +564,8 @@ class SonvaAudioIntegrationTest {
     composeRule.onNodeWithTag("sonva_subpanel_back_btn").performClick()
     composeRule.waitForIdle()
 
-    // 5) Application Settings routes to onOpenAppSettings
-    composeRule.onNodeWithTag("sonva_drawer_menu_button").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("sonva_drawer_application_settings").performClick()
-    composeRule.waitForIdle()
-    assertEquals(1, openedAppSettings)
-
     // Back button fires onBack
+    assertEquals(0, openedAppSettings)
     composeRule.onNodeWithTag("sonva_audio_back_button").performClick()
     assertEquals(1, backClicks)
   }
@@ -578,5 +588,209 @@ class SonvaAudioIntegrationTest {
     }
     assertFalse(ArabicSonvaAudioStrings.tabEqualizer == EnglishSonvaAudioStrings.tabEqualizer)
     assertFalse(FrenchSonvaAudioStrings.tabKnobs == EnglishSonvaAudioStrings.tabKnobs)
+  }
+
+  @Test
+  fun `5 - Changing VisualizerStyle via SonvaPlayerViewModel never overwrites Pegel rotary knobs or EQ gains`() {
+    val repo = newRepository("sonva_viz_isolation")
+    runBlocking { repo.updateSettings { it.copy(enabled = true) } }
+    val statusFlow = MutableStateFlow(
+      PegelRuntimeStatus(
+        masterEnabled = true,
+        strategy = PegelSessionStrategy.PRIVATE_SESSION,
+        target = Target.Players(listOf(context.packageName)),
+        chainStatus = ChainStatus(dynamics = true, virtualizer = true, reverb = true),
+      ),
+    )
+    val owner = newVmStore()
+    val soundVm = ViewModelProvider(
+      owner,
+      viewModelFactory {
+        initializer {
+          PegelSoundViewModel(
+            application = app,
+            repository = repo,
+            runtimeStatusFlow = statusFlow,
+            onApplySound = { _, _ -> },
+            onApplySettings = {},
+            onApplyMasterVolume = {},
+          )
+        }
+      },
+    )[PegelSoundViewModel::class.java]
+    val playerVm = ViewModelProvider(
+      owner,
+      ViewModelProvider.AndroidViewModelFactory.getInstance(app),
+    )[com.example.ui.viewmodel.SonvaPlayerViewModel::class.java]
+
+    soundVm.mutate {
+      it.copy(
+        bassOn = true,
+        bassStrength = 0.8f,
+        loudnessOn = true,
+        loudnessStrength = 0.55f,
+        virtualizerOn = true,
+        virtualizerStrength = 0.7f,
+        balance = -0.35f,
+        reverb = ReverbRoom.PLATE,
+      )
+    }
+    soundVm.setGain(0, 6f)
+    awaitUi(soundVm.ui) {
+      it.state.bassStrength == 0.8f &&
+        it.state.virtualizerStrength == 0.7f &&
+        it.state.gainsDb[0] == 6f
+    }
+
+    playerVm.setVisualizerStyle(VisualizerStyle.MIRROR_SYMMETRY)
+    awaitUi(playerVm.equalizerState) { it.visualizerStyle == VisualizerStyle.MIRROR_SYMMETRY }
+    org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+    val preserved = soundVm.ui.value.state
+    assertTrue(preserved.bassOn)
+    assertEquals(0.8f, preserved.bassStrength, 0.01f)
+    assertTrue(preserved.loudnessOn)
+    assertEquals(0.55f, preserved.loudnessStrength, 0.01f)
+    assertTrue(preserved.virtualizerOn)
+    assertEquals(0.7f, preserved.virtualizerStrength, 0.01f)
+    assertEquals(-0.35f, preserved.balance, 0.01f)
+    assertEquals(ReverbRoom.PLATE, preserved.reverb)
+    assertEquals(6f, preserved.gainsDb[0], 0.01f)
+  }
+
+  @Test
+  fun `6 - Circular drag gesture on SonvaRotaryKnob rotates smoothly clockwise and counter-clockwise without jumping`() {
+    val repo = newRepository("sonva_circular_knob")
+    runBlocking { repo.updateSettings { it.copy(enabled = true) } }
+    val statusFlow = MutableStateFlow(
+      PegelRuntimeStatus(
+        masterEnabled = true,
+        strategy = PegelSessionStrategy.PRIVATE_SESSION,
+        target = Target.Players(listOf(context.packageName)),
+        chainStatus = ChainStatus(dynamics = true, virtualizer = true, reverb = true),
+      ),
+    )
+    val owner = newVmStore()
+    val soundVm = ViewModelProvider(
+      owner,
+      viewModelFactory {
+        initializer {
+          PegelSoundViewModel(
+            application = app,
+            repository = repo,
+            runtimeStatusFlow = statusFlow,
+            onApplySound = { _, _ -> },
+            onApplySettings = {},
+            onApplyMasterVolume = {},
+          )
+        }
+      },
+    )[PegelSoundViewModel::class.java]
+    val profilesVm = ViewModelProvider(
+      owner,
+      viewModelFactory {
+        initializer {
+          PegelProfilesViewModel(
+            application = app,
+            repository = repo,
+            activeDeviceFlow = MutableStateFlow(null),
+            onSyncSnapshot = {},
+          )
+        }
+      },
+    )[PegelProfilesViewModel::class.java]
+
+    composeRule.setContent {
+      val soundUi by soundVm.ui.collectAsStateWithLifecycle()
+      SonvaTheme(themeMode = SonvaThemeMode.DARK, language = AppLanguage.EN) {
+        SonvaAudioScreenContent(
+          language = AppLanguage.EN,
+          onSetLanguage = {},
+          soundUi = soundUi,
+          playbackState = PlaybackSnapshot(),
+          visualizerFrame = VisualizerFrame(),
+          visualizerNeedsMic = false,
+          visualizerStyle = VisualizerStyle.LED_MATRIX,
+          micGranted = true,
+          dynamicColor = false,
+          profilesVm = profilesVm,
+          onBack = {},
+          onOpenAppSettings = {},
+          onOpenFullPlayer = {},
+          onMiniPlayPause = {},
+          onMiniNext = {},
+          onMiniPrevious = {},
+          onSelectVisualizerStyle = {},
+          onRequestMicPermission = {},
+          onSetPegelEnabled = soundVm::setEnabled,
+          onToggleEq = { checked -> soundVm.mutate { it.copy(eqOn = checked) } },
+          onBandGainChange = soundVm::setGain,
+          onSelectPreset = soundVm::selectPreset,
+          onResetEqualizer = soundVm::resetEqualizer,
+          onSaveCustomPreset = soundVm::saveAsPreset,
+          onDeletePreset = soundVm::deletePreset,
+          onMutateSound = soundVm::mutate,
+          onMasterVolumeChange = soundVm::setMasterVolumePercent,
+        )
+      }
+    }
+
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sonva_tab_knobs").performClick()
+    composeRule.waitForIdle()
+
+    val bassKnob = composeRule.onNodeWithTag("sonva_knob_bass").performScrollTo()
+
+    // 1. Clockwise 180-degree arc along outer rim (-90 deg top -> +90 deg bottom)
+    //    Should track smoothly (~0.50-0.80) without snapping to 1.0f
+    bassKnob.performTouchInput {
+      val r = width * 0.36f
+      fun pointOnRim(deg: Float): Offset {
+        val rad = Math.toRadians(deg.toDouble())
+        return Offset(center.x + (r * cos(rad)).toFloat(), center.y + (r * sin(rad)).toFloat())
+      }
+      down(pointOnRim(-90f))
+      for (step in 1..18) {
+        advanceEventTime(16L)
+        moveTo(pointOnRim(-90f + step * 10f))
+      }
+      advanceEventTime(16L)
+      up()
+    }
+
+    val afterCw = awaitUi(soundVm.ui) { it.state.bassOn && it.state.bassStrength >= 0.45f }
+    assertTrue(
+      "Expected clockwise circular arc to rotate smoothly without jumping to max, got ${afterCw.state.bassStrength}",
+      afterCw.state.bassStrength in 0.45f..0.85f,
+    )
+
+    // 2. Counter-clockwise 90-degree arc (+90 deg bottom -> 0 deg right) reduces value smoothly
+    bassKnob.performTouchInput {
+      val r = width * 0.36f
+      fun pointOnRim(deg: Float): Offset {
+        val rad = Math.toRadians(deg.toDouble())
+        return Offset(center.x + (r * cos(rad)).toFloat(), center.y + (r * sin(rad)).toFloat())
+      }
+      down(pointOnRim(90f))
+      for (step in 1..9) {
+        advanceEventTime(16L)
+        moveTo(pointOnRim(90f - step * 10f))
+      }
+      advanceEventTime(16L)
+      up()
+    }
+
+    val afterCcw = awaitUi(soundVm.ui) { it.state.bassStrength <= afterCw.state.bassStrength - 0.20f }
+    assertTrue(
+      "Expected counter-clockwise arc to stay smooth and non-zero, got ${afterCcw.state.bassStrength}",
+      afterCcw.state.bassStrength >= 0.05f && afterCcw.state.bassStrength <= afterCw.state.bassStrength - 0.20f,
+    )
+
+    // 3. Double-tap resets bass back to 0%
+    bassKnob.performTouchInput {
+      doubleClick(center)
+    }
+    val afterReset = awaitUi(soundVm.ui) { !it.state.bassOn || it.state.bassStrength == 0f }
+    assertEquals(0f, afterReset.state.bassStrength, 0.01f)
   }
 }

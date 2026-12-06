@@ -14,7 +14,6 @@ enum class SonvaDrawerItem(val tagSuffix: String) {
   PROFILES("profiles"),
   PEGEL_AUDIO_SETTINGS("pegel_audio_settings"),
   BACKUP_RESTORE("backup_restore"),
-  APPLICATION_SETTINGS("application_settings"),
   HELP_ABOUT("help_about"),
 }
 
@@ -69,7 +68,6 @@ data class SonvaAudioStrings(
     SonvaDrawerItem.PROFILES -> drawerProfiles
     SonvaDrawerItem.PEGEL_AUDIO_SETTINGS -> drawerPegelAudioSettings
     SonvaDrawerItem.BACKUP_RESTORE -> drawerBackupRestore
-    SonvaDrawerItem.APPLICATION_SETTINGS -> drawerApplicationSettings
     SonvaDrawerItem.HELP_ABOUT -> drawerHelpAbout
   }
 

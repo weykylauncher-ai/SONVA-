@@ -59,9 +59,9 @@ data class SonvaAudioPalette(
 
   val brushedMetalPanel: Brush
     get() = Brush.verticalGradient(
-      0.0f to metalLight,
-      0.38f to metalMid,
-      1.0f to metalDark,
+      0.0f to lerp(metalMid, metalLight, 0.45f),
+      0.48f to metalMid,
+      1.0f to lerp(metalDark, metalMid, 0.35f),
     )
 
   val brushedMetalDiagonal: Brush
@@ -85,9 +85,9 @@ fun rememberSonvaAudioPalette(): SonvaAudioPalette {
       SonvaAudioPalette(
         isLight = true,
         screenBackground = Color(0xFFE5EAF1),
-        metalLight = Color(0xFFF6F9FC),
-        metalMid = Color(0xFFD5DEE8),
-        metalDark = Color(0xFFB3BFCE),
+        metalLight = Color(0xFFF2F6FA),
+        metalMid = Color(0xFFD7E0EA),
+        metalDark = Color(0xFFBCC7D4),
         panelDark = Color(0xFFDDE4ED),
         slotTrackDark = Color(0xFF8C99AA),
         accent = accent,
@@ -109,25 +109,25 @@ fun rememberSonvaAudioPalette(): SonvaAudioPalette {
     } else {
       SonvaAudioPalette(
         isLight = false,
-        screenBackground = Color(0xFF12161B),
-        metalLight = Color(0xFF838F9B),
-        metalMid = Color(0xFF56616D),
-        metalDark = Color(0xFF333B44),
-        panelDark = Color(0xFF181D23),
-        slotTrackDark = Color(0xFF0C0F13),
+        screenBackground = Color(0xFF13171D),
+        metalLight = Color(0xFF697480),
+        metalMid = Color(0xFF4B5561),
+        metalDark = Color(0xFF333B45),
+        panelDark = Color(0xFF1B2027),
+        slotTrackDark = Color(0xFF0D1115),
         accent = accent,
         accentGlow = accentGlow,
         accentIce = accentIce,
         warningAccent = warning,
         textPrimary = Color(0xFFEDF2F7),
         textSecondary = Color(0xFFC2CCD6),
-        textOnSteelTop = Color(0xFF141A21),
-        textOnSteelBottom = Color(0xFFDCE4EC),
+        textOnSteelTop = Color(0xFFEAF0F6),
+        textOnSteelBottom = Color(0xFFD8E1EA),
         drawerTop = Color(0xFFD5DDE5),
         drawerMid = Color(0xFFA7B2BD),
         drawerBottom = Color(0xFF77828E),
         drawerText = Color(0xFF141A20),
-        borderHighlight = Color(0xFFB6C2CE),
+        borderHighlight = Color(0xFFA9B6C2),
         borderLowlight = Color(0xFF0E1216),
         knobCapHighlight = Color(0xFFDAE2EA),
       )

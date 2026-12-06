@@ -627,6 +627,12 @@ class UserPreferencesRepository private constructor(
     }
   }
 
+  suspend fun saveVisualizerStyle(style: VisualizerStyle) {
+    dataStore.edit { prefs ->
+      prefs[UserPrefKeys.EQ_VISUALIZER_STYLE] = style.wireName
+    }
+  }
+
   suspend fun saveNotificationSettings(settings: NotificationSettings) {
     dataStore.edit { prefs ->
       prefs[UserPrefKeys.NEW_SONG_NOTIF_ENABLED] = settings.enabled

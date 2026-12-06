@@ -10,12 +10,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,9 +47,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -77,14 +79,14 @@ import com.example.data.model.PlaybackSnapshot
 import com.example.data.model.VisualizerFrame
 import com.example.data.model.VisualizerStyle
 import com.example.data.pegel.PegelNameError
-import com.example.data.pegel.PegelThemeMode
 import com.example.playback.MediaEngineHolder
 import com.example.playback.pegel.SoundState
 import com.example.ui.components.MiniPlayer
+import com.example.ui.pegel.LocalPegelMetallicStyle
 import com.example.ui.pegel.LocalPegelStrings
+import com.example.ui.pegel.PegelExpressiveShapes
 import com.example.ui.pegel.PegelNameDialog
 import com.example.ui.pegel.PegelSectionCard
-import com.example.ui.pegel.PegelTheme
 import com.example.ui.pegel.pegelStringsFor
 import com.example.ui.pegel.profiles.PegelProfilesScreen
 import com.example.ui.pegel.profiles.PegelProfilesViewModel
@@ -92,7 +94,6 @@ import com.example.ui.pegel.settings.PegelAboutLinks
 import com.example.ui.pegel.settings.PegelBackupSection
 import com.example.ui.pegel.settings.PegelSettingsScreen
 import com.example.ui.pegel.settings.openPegelUrl
-import com.example.ui.pegel.sound.PegelPresetSheet
 import com.example.ui.pegel.sound.PegelSoundUi
 import com.example.ui.pegel.sound.PegelSoundViewModel
 import com.example.ui.viewmodel.SonvaPlayerViewModel
@@ -163,7 +164,7 @@ fun SonvaAudioScreen(
     onMiniNext = playerVm::next,
     onMiniPrevious = playerVm::previous,
     onSelectVisualizerStyle = { style ->
-      playerVm.updateEqualizer { it.copy(visualizerStyle = style) }
+      playerVm.setVisualizerStyle(style)
     },
     onRequestMicPermission = {
       micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -208,9 +209,11 @@ fun SonvaAudioScreenContent(
   visualizerNeedsMic: Boolean,
   visualizerStyle: VisualizerStyle,
   micGranted: Boolean,
+  @Suppress("UNUSED_PARAMETER")
   dynamicColor: Boolean,
   profilesVm: PegelProfilesViewModel,
   onBack: () -> Unit,
+  @Suppress("UNUSED_PARAMETER")
   onOpenAppSettings: () -> Unit,
   onOpenFullPlayer: () -> Unit,
   onMiniPlayPause: () -> Unit,
@@ -280,87 +283,101 @@ fun SonvaAudioScreenContent(
               onTabSelected = { activeTab = it },
             )
 
-            Column(
+            BoxWithConstraints(
               modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
+                .fillMaxWidth(),
             ) {
-              when (activeTab) {
-                SonvaMainTab.EQUALIZER -> {
-                  SonvaSpectrumCard(
-                    frame = visualizerFrame,
-                    style = visualizerStyle,
-                    dspEnabled = soundUi.enabled,
-                    isPlaying = playbackState.playing,
-                    micGranted = micGranted,
-                    visualizerNeedsMic = visualizerNeedsMic,
-                    palette = palette,
-                    onSelectStyle = onSelectVisualizerStyle,
-                    onRequestMicPermission = onRequestMicPermission,
-                  )
+              val viewportHeight = maxHeight
+              val remainingForEqVisuals = (viewportHeight - 266.dp).coerceAtLeast(252.dp)
+              val eqCanvasHeight = (remainingForEqVisuals * 0.27f).coerceIn(74.dp, 132.dp)
+              val eqSliderHeight = (remainingForEqVisuals - eqCanvasHeight).coerceIn(178.dp, 340.dp)
 
-                  EqualizerTabContent(
-                    state = soundUi.state,
-                    presets = soundUi.presets,
-                    eqEnabled = soundUi.enabled && soundUi.state.eqOn,
-                    palette = palette,
-                    onToggleEq = onToggleEq,
-                    onBandGainChange = onBandGainChange,
-                    onSelectPreset = onSelectPreset,
-                    onOpenAllPresets = { showPresetsSheet = true },
-                    onSaveCustomPreset = { askPresetName = true },
-                    onResetEqualizer = onResetEqualizer,
-                  )
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = viewportHeight)
+                  .verticalScroll(rememberScrollState())
+                  .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                when (activeTab) {
+                  SonvaMainTab.EQUALIZER -> {
+                    SonvaSpectrumCard(
+                      frame = visualizerFrame,
+                      style = visualizerStyle,
+                      dspEnabled = soundUi.enabled,
+                      isPlaying = playbackState.playing,
+                      micGranted = micGranted,
+                      visualizerNeedsMic = visualizerNeedsMic,
+                      palette = palette,
+                      onSelectStyle = onSelectVisualizerStyle,
+                      onRequestMicPermission = onRequestMicPermission,
+                      canvasHeight = eqCanvasHeight,
+                    )
+
+                    EqualizerTabContent(
+                      state = soundUi.state,
+                      presets = soundUi.presets,
+                      eqEnabled = soundUi.enabled && soundUi.state.eqOn,
+                      palette = palette,
+                      onToggleEq = onToggleEq,
+                      onBandGainChange = onBandGainChange,
+                      onSelectPreset = onSelectPreset,
+                      onOpenAllPresets = { showPresetsSheet = true },
+                      onSaveCustomPreset = { askPresetName = true },
+                      onResetEqualizer = onResetEqualizer,
+                      sliderHeight = eqSliderHeight,
+                    )
+                  }
+
+                  SonvaMainTab.KNOBS -> {
+                    KnobsTabContent(
+                      soundUi = soundUi,
+                      palette = palette,
+                      availableHeight = viewportHeight,
+                      onBassChange = { pct ->
+                        ensurePegelEnabled()
+                        onMutateSound {
+                          it.copy(
+                            bassOn = pct > 0.5f,
+                            bassStrength = (pct / 100f).coerceIn(0f, 1f),
+                          )
+                        }
+                      },
+                      onLoudnessChange = { pct ->
+                        ensurePegelEnabled()
+                        onMutateSound {
+                          it.copy(
+                            loudnessOn = pct > 0.5f,
+                            loudnessStrength = (pct / 100f).coerceIn(0f, 1f),
+                          )
+                        }
+                      },
+                      onVirtualizerChange = { pct ->
+                        ensurePegelEnabled()
+                        onMutateSound {
+                          it.copy(
+                            virtualizerOn = pct > 0.5f,
+                            virtualizerStrength = (pct / 100f).coerceIn(0f, 1f),
+                          )
+                        }
+                      },
+                      onBalanceChange = { balance ->
+                        ensurePegelEnabled()
+                        onMutateSound { it.copy(balance = balance.coerceIn(-1f, 1f)) }
+                      },
+                      onMasterVolumeChange = onMasterVolumeChange,
+                      onSelectReverb = { room ->
+                        ensurePegelEnabled()
+                        onMutateSound { it.copy(reverb = room) }
+                      },
+                    )
+                  }
                 }
 
-                SonvaMainTab.KNOBS -> {
-                  KnobsTabContent(
-                    soundUi = soundUi,
-                    palette = palette,
-                    onBassChange = { pct ->
-                      ensurePegelEnabled()
-                      onMutateSound {
-                        it.copy(
-                          bassOn = pct > 0.5f,
-                          bassStrength = (pct / 100f).coerceIn(0f, 1f),
-                        )
-                      }
-                    },
-                    onLoudnessChange = { pct ->
-                      ensurePegelEnabled()
-                      onMutateSound {
-                        it.copy(
-                          loudnessOn = pct > 0.5f,
-                          loudnessStrength = (pct / 100f).coerceIn(0f, 1f),
-                        )
-                      }
-                    },
-                    onVirtualizerChange = { pct ->
-                      ensurePegelEnabled()
-                      onMutateSound {
-                        it.copy(
-                          virtualizerOn = pct > 0.5f,
-                          virtualizerStrength = (pct / 100f).coerceIn(0f, 1f),
-                        )
-                      }
-                    },
-                    onBalanceChange = { balance ->
-                      ensurePegelEnabled()
-                      onMutateSound { it.copy(balance = balance.coerceIn(-1f, 1f)) }
-                    },
-                    onMasterVolumeChange = onMasterVolumeChange,
-                    onSelectReverb = { room ->
-                      ensurePegelEnabled()
-                      onMutateSound { it.copy(reverb = room) }
-                    },
-                  )
-                }
+                Spacer(modifier = Modifier.height(4.dp))
               }
-
-              Spacer(modifier = Modifier.height(6.dp))
             }
 
             if (playbackState.currentTrack != null) {
@@ -368,7 +385,7 @@ fun SonvaAudioScreenContent(
                 modifier = Modifier
                   .fillMaxWidth()
                   .navigationBarsPadding()
-                  .padding(horizontal = 10.dp, vertical = 6.dp),
+                  .padding(horizontal = 12.dp, vertical = 6.dp),
               ) {
                 MiniPlayer(
                   playbackState = playbackState,
@@ -396,27 +413,24 @@ fun SonvaAudioScreenContent(
             onItemSelected = { item ->
               selectedDrawerItem = item
               isDrawerOpen = false
-              when (item) {
-                SonvaDrawerItem.APPLICATION_SETTINGS -> onOpenAppSettings()
-                SonvaDrawerItem.PROFILES,
-                SonvaDrawerItem.PEGEL_AUDIO_SETTINGS,
-                SonvaDrawerItem.BACKUP_RESTORE,
-                SonvaDrawerItem.HELP_ABOUT,
-                -> activeDrawerSubPanel = item
-              }
+              activeDrawerSubPanel = item
             },
           )
         }
       }
 
       activeDrawerSubPanel?.let { subItem ->
-        CompositionLocalProvider(LocalLayoutDirection provides naturalLayoutDirection) {
-          PegelTheme(
-            mode = if (palette.isLight) PegelThemeMode.LIGHT else PegelThemeMode.DARK,
-            dynamicColor = dynamicColor,
+        MaterialTheme(
+          colorScheme = sonvaMetallicSubPanelColorScheme(palette),
+          shapes = PegelExpressiveShapes,
+        ) {
+          CompositionLocalProvider(
+            LocalLayoutDirection provides naturalLayoutDirection,
+            LocalPegelMetallicStyle provides sonvaMetallicSubPanelStyle(palette),
           ) {
             SonvaDrawerSubPanel(
               item = subItem,
+              palette = palette,
               language = language,
               onSetLanguage = onSetLanguage,
               profilesVm = profilesVm,
@@ -428,24 +442,34 @@ fun SonvaAudioScreenContent(
       }
 
       if (showPresetsSheet) {
-        PegelPresetSheet(
-          presets = soundUi.presets,
-          selectedId = soundUi.state.presetId,
-          onSelect = { presetId ->
-            onSelectPreset(presetId)
-            showPresetsSheet = false
-          },
-          onDelete = onDeletePreset,
-          onDismiss = { showPresetsSheet = false },
-        )
+        CompositionLocalProvider(LocalLayoutDirection provides naturalLayoutDirection) {
+          SonvaMetallicPresetSheet(
+            presets = soundUi.presets,
+            selectedId = soundUi.state.presetId,
+            palette = palette,
+            onSelect = { presetId ->
+              onSelectPreset(presetId)
+              showPresetsSheet = false
+            },
+            onDelete = onDeletePreset,
+            onDismiss = { showPresetsSheet = false },
+          )
+        }
       }
 
       if (askPresetName) {
-        PegelNameDialog(
-          title = pegelStrings.eqPresetDialogTitle,
-          onDismiss = { askPresetName = false },
-          onConfirm = onSaveCustomPreset,
-        )
+        MaterialTheme(
+          colorScheme = sonvaMetallicSubPanelColorScheme(palette),
+          shapes = PegelExpressiveShapes,
+        ) {
+          CompositionLocalProvider(LocalLayoutDirection provides naturalLayoutDirection) {
+            PegelNameDialog(
+              title = pegelStrings.eqPresetDialogTitle,
+              onDismiss = { askPresetName = false },
+              onConfirm = onSaveCustomPreset,
+            )
+          }
+        }
       }
     }
   }
@@ -455,6 +479,7 @@ fun SonvaAudioScreenContent(
 @Composable
 private fun SonvaDrawerSubPanel(
   item: SonvaDrawerItem,
+  palette: SonvaAudioPalette,
   language: AppLanguage,
   onSetLanguage: (AppLanguage) -> Unit,
   profilesVm: PegelProfilesViewModel,
@@ -462,39 +487,48 @@ private fun SonvaDrawerSubPanel(
   onBack: () -> Unit,
 ) {
   val audioStrings = LocalSonvaAudioStrings.current
-  val pegelStrings = LocalPegelStrings.current
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
 
-  Surface(
-    color = MaterialTheme.colorScheme.background,
-    contentColor = MaterialTheme.colorScheme.onBackground,
+  Box(
     modifier = Modifier
       .fillMaxSize()
+      .sonvaBrushedSilverSurface(palette)
       .testTag("sonva_subpanel_${item.tagSuffix}"),
   ) {
     Scaffold(
+      containerColor = Color.Transparent,
+      contentColor = palette.drawerText,
       topBar = {
-        TopAppBar(
-          title = {
-            Text(
-              text = audioStrings.drawerLabel(item),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          },
-          navigationIcon = {
-            IconButton(
-              onClick = onBack,
-              modifier = Modifier.testTag("sonva_subpanel_back_btn"),
-            ) {
-              Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = audioStrings.backContentDescription,
+        Column {
+          TopAppBar(
+            title = {
+              Text(
+                text = audioStrings.drawerLabel(item),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
-            }
-          },
-        )
+            },
+            navigationIcon = {
+              IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("sonva_subpanel_back_btn"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                  contentDescription = audioStrings.backContentDescription,
+                )
+              }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+              containerColor = Color.Transparent,
+              titleContentColor = palette.drawerText,
+              navigationIconContentColor = palette.drawerText,
+            ),
+          )
+          SonvaMetallicEngravedDivider()
+        }
       },
       snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
@@ -529,8 +563,6 @@ private fun SonvaDrawerSubPanel(
           SonvaDrawerItem.HELP_ABOUT -> SonvaHelpAndAboutBody(
             notify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
           )
-
-          SonvaDrawerItem.APPLICATION_SETTINGS -> Unit
         }
       }
     }

@@ -14,6 +14,7 @@ import com.example.data.model.QueueSource
 import com.example.data.model.TrackSortOrder
 import com.example.data.model.VideoItem
 import com.example.data.model.VisualizerFrame
+import com.example.data.model.VisualizerStyle
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.playback.MediaEngineHolder
 import com.example.playback.QueueReorderResolver
@@ -130,6 +131,12 @@ class SonvaPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   fun setVisualizerActive(active: Boolean) {
     MediaEngineHolder.setVisualizerActive(active)
+  }
+
+  fun setVisualizerStyle(style: VisualizerStyle) {
+    viewModelScope.launch {
+      prefs.saveVisualizerStyle(style)
+    }
   }
 
   fun updateEqualizer(transform: (EqualizerState) -> EqualizerState) {

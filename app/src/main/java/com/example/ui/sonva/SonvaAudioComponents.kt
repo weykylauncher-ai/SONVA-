@@ -7,10 +7,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -28,13 +30,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Tune
@@ -49,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -72,8 +75,11 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -90,6 +96,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.model.VisualizerFrame
 import com.example.data.model.VisualizerStyle
 import com.example.playback.pegel.GAIN_LIMIT_DB
@@ -98,8 +105,8 @@ import com.example.playback.pegel.SoundState
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -137,15 +144,16 @@ fun SonvaTopBar(
         )
       }
       Spacer(modifier = Modifier.width(2.dp))
-      SonvaLogoBadge(palette = palette, size = 34.dp)
+      SonvaLogoBadge(palette = palette, size = 36.dp)
       Spacer(modifier = Modifier.width(10.dp))
-      Text(
-        text = strings.appBrandTitle,
-        color = palette.textPrimary,
-        fontSize = 20.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.5.sp,
-        maxLines = 1,
+      Image(
+        painter = painterResource(if (palette.isLight) R.drawable.sonva_b else R.drawable.sonva_w),
+        contentDescription = strings.appBrandTitle,
+        contentScale = ContentScale.Fit,
+        alignment = Alignment.CenterStart,
+        modifier = Modifier
+          .height(19.dp)
+          .testTag("sonva_topbar_wordmark"),
       )
     }
 
@@ -165,43 +173,22 @@ fun SonvaTopBar(
 
 @Composable
 fun SonvaLogoBadge(
+  @Suppress("UNUSED_PARAMETER")
   palette: SonvaAudioPalette,
   size: Dp,
   modifier: Modifier = Modifier,
   lightEmboss: Boolean = false,
 ) {
-  Box(
+  Image(
+    painter = painterResource(R.drawable.circle_logo),
+    contentDescription = null,
+    contentScale = ContentScale.Crop,
     modifier = modifier
       .size(size)
-      .shadow(if (lightEmboss) 6.dp else 4.dp, CircleShape)
+      .shadow(if (lightEmboss) 5.dp else 3.dp, CircleShape, clip = false)
       .clip(CircleShape)
-      .background(
-        if (lightEmboss) {
-          Brush.radialGradient(
-            colors = listOf(Color(0xFFF3F7FA), Color(0xFFBDC7D1), Color(0xFF7B8692)),
-          )
-        } else {
-          Brush.radialGradient(
-            colors = listOf(palette.metalLight, palette.metalMid, palette.panelDark),
-          )
-        },
-      )
-      .border(
-        width = 2.dp,
-        brush = Brush.verticalGradient(
-          listOf(Color.White.copy(alpha = 0.85f), palette.borderLowlight.copy(alpha = 0.8f)),
-        ),
-        shape = CircleShape,
-      ),
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = "S",
-      color = if (lightEmboss) Color(0xFF45505C) else palette.textPrimary,
-      fontSize = (size.value * 0.54f).sp,
-      fontWeight = FontWeight.ExtraBold,
-    )
-  }
+      .testTag("sonva_circle_logo"),
+  )
 }
 
 @Composable
@@ -216,7 +203,7 @@ fun SonvaMainTabs(
     modifier = modifier
       .fillMaxWidth()
       .background(palette.screenBackground)
-      .padding(horizontal = 14.dp, vertical = 8.dp),
+      .padding(horizontal = 12.dp, vertical = 8.dp),
   ) {
     Row(
       modifier = Modifier
@@ -433,6 +420,7 @@ fun SonvaSpectrumCard(
   onSelectStyle: (VisualizerStyle) -> Unit,
   onRequestMicPermission: () -> Unit,
   modifier: Modifier = Modifier,
+  canvasHeight: Dp = 74.dp,
 ) {
   val strings = LocalSonvaAudioStrings.current
   val latestFrame by rememberUpdatedState(frame)
@@ -513,7 +501,7 @@ fun SonvaSpectrumCard(
     modifier = modifier
       .fillMaxWidth()
       .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(18.dp))
-      .padding(horizontal = 12.dp, vertical = 10.dp)
+      .padding(horizontal = 10.dp, vertical = 10.dp)
       .testTag("sonva_spectrum_card"),
   ) {
     Row(
@@ -576,7 +564,7 @@ fun SonvaSpectrumCard(
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .height(68.dp)
+          .height(canvasHeight)
           .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -597,11 +585,33 @@ fun SonvaSpectrumCard(
         }
       }
     } else {
+      val vizBayShape = RoundedCornerShape(12.dp)
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .height(74.dp)
-          .padding(horizontal = 4.dp),
+          .height(canvasHeight)
+          .clip(vizBayShape)
+          .background(
+            Brush.verticalGradient(
+              0.0f to Color(0xFF0B1016),
+              0.48f to Color(0xFF141B24),
+              1.0f to Color(0xFF1B2430),
+            ),
+          )
+          .border(
+            BorderStroke(
+              1.dp,
+              Brush.verticalGradient(
+                listOf(
+                  Color.Black.copy(alpha = 0.80f),
+                  Color.White.copy(alpha = if (palette.isLight) 0.55f else 0.22f),
+                ),
+              ),
+            ),
+            shape = vizBayShape,
+          )
+          .padding(horizontal = 8.dp, vertical = 4.dp)
+          .testTag("sonva_viz_display_bay"),
       ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
           @Suppress("UNUSED_VARIABLE")
@@ -631,7 +641,7 @@ fun SonvaSpectrumCard(
                       color = if (lit) {
                         if (s >= segments - 3) palette.accentIce else Color(0xFFD5DEE6).copy(alpha = 0.88f)
                       } else {
-                        palette.slotTrackDark.copy(alpha = 0.45f)
+                        Color(0xFF222B36).copy(alpha = 0.55f)
                       },
                       topLeft = Offset(x, sy),
                       size = Size(barWidth, segH),
@@ -727,7 +737,7 @@ fun SonvaSpectrumCard(
         if (!dspEnabled || !isPlaying) {
           Text(
             text = if (!dspEnabled) strings.vizStandbyDspOff else strings.vizStandbyPaused,
-            color = palette.textOnSteelBottom.copy(alpha = 0.82f),
+            color = Color(0xFFD5DEE6).copy(alpha = 0.84f),
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier
@@ -752,6 +762,7 @@ fun VerticalFaderSlider(
   palette: SonvaAudioPalette,
   onValueChange: (Float) -> Unit,
   modifier: Modifier = Modifier,
+  sliderHeight: Dp = 178.dp,
 ) {
   val onChangeNow by rememberUpdatedState(onValueChange)
   var trackHeightPx by remember { mutableFloatStateOf(1f) }
@@ -768,8 +779,8 @@ fun VerticalFaderSlider(
 
   Box(
     modifier = modifier
-      .width(28.dp)
-      .height(178.dp)
+      .widthIn(min = 28.dp)
+      .height(sliderHeight)
       .alpha(if (enabled) 1f else 0.52f)
       .semantics {
         contentDescription = bandDescription
@@ -986,7 +997,10 @@ fun SonvaRotaryKnob(
 ) {
   val onChangeNow by rememberUpdatedState(onValueChange)
   val latestValue by rememberUpdatedState(value)
-  val fraction = ((value - minValue) / (maxValue - minValue)).coerceIn(0f, 1f)
+  val externalFraction = ((value - minValue) / (maxValue - minValue)).coerceIn(0f, 1f)
+  var isDragging by remember { mutableStateOf(false) }
+  var dragFraction by remember { mutableFloatStateOf(externalFraction) }
+  val fraction = if (isDragging) dragFraction else externalFraction
   val currentAngle = startAngleDeg + fraction * sweepAngleDeg
 
   Box(
@@ -1006,32 +1020,80 @@ fun SonvaRotaryKnob(
           disabled()
         }
       }
-      .pointerInput(enabled, minValue, maxValue) {
+      .pointerInput(enabled, minValue, maxValue, sweepAngleDeg) {
         if (!enabled) return@pointerInput
-        detectDragGestures { change, dragAmount ->
-          change.consume()
-          val currentFrac = ((latestValue - minValue) / (maxValue - minValue)).coerceIn(0f, 1f)
-          val delta = (dragAmount.x - dragAmount.y) / 140f
-          val next = (currentFrac + delta).coerceIn(0f, 1f)
-          onChangeNow(minValue + next * (maxValue - minValue))
+        val travelPx = 200.dp.toPx().coerceAtLeast(120f)
+        val minRadiusPx = 24.dp.toPx().coerceAtLeast(24f)
+        val blendLowPx = 8.dp.toPx()
+        val blendSpanPx = 12.dp.toPx().coerceAtLeast(1f)
+        val sweepRad = Math.toRadians(sweepAngleDeg.toDouble()).toFloat().coerceAtLeast(0.5f)
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val captureSlop = viewConfiguration.touchSlop * 0.35f
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false)
+          val startFrac = ((latestValue - minValue) / (maxValue - minValue)).coerceIn(0f, 1f)
+          var localFrac = startFrac
+          var activeDrag = false
+          var accumDx = 0f
+          var accumDy = 0f
+
+          try {
+            while (true) {
+              val event = awaitPointerEvent(PointerEventPass.Initial)
+              val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
+              if (!change.pressed) {
+                if (activeDrag) {
+                  change.consume()
+                }
+                break
+              }
+              val delta = change.position - change.previousPosition
+              accumDx += delta.x
+              accumDy += delta.y
+              if (!activeDrag && hypot(accumDx, accumDy) > captureSlop) {
+                activeDrag = true
+                isDragging = true
+                dragFraction = startFrac
+              }
+              if (activeDrag && (delta.x != 0f || delta.y != 0f)) {
+                change.consume()
+                val relX = change.position.x - center.x
+                val relY = change.position.y - center.y
+                val r = hypot(relX, relY)
+                val effectiveR = max(r, minRadiusPx)
+
+                // Incremental signed angular delta via 2D cross-product (zero wrap-around jump)
+                val dThetaRad = (relX * delta.y - relY * delta.x) / (effectiveR * effectiveR)
+                val circularDeltaFrac = dThetaRad / sweepRad
+
+                // Smooth linear fallback only if finger sits inside the tiny center deadzone
+                val linearStepPx = if (abs(delta.y) >= abs(delta.x)) -delta.y else delta.x
+                val linearDeltaFrac = linearStepPx / travelPx
+
+                val circularWeight = ((r - blendLowPx) / blendSpanPx).coerceIn(0f, 1f)
+                val deltaFrac = (
+                  circularDeltaFrac * circularWeight +
+                    linearDeltaFrac * (1f - circularWeight)
+                  ).coerceIn(-0.12f, 0.12f)
+
+                if (deltaFrac != 0f) {
+                  localFrac = (localFrac + deltaFrac).coerceIn(0f, 1f)
+                  dragFraction = localFrac
+                  onChangeNow(minValue + localFrac * (maxValue - minValue))
+                }
+              }
+            }
+          } finally {
+            isDragging = false
+          }
         }
       }
-      .pointerInput(enabled, minValue, maxValue, onDoubleTapReset) {
-        if (!enabled) return@pointerInput
+      .pointerInput(enabled, onDoubleTapReset) {
+        if (!enabled || onDoubleTapReset == null) return@pointerInput
         detectTapGestures(
-          onDoubleTap = { onDoubleTapReset?.invoke() },
-          onTap = { offset ->
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val dx = offset.x - center.x
-            val dy = offset.y - center.y
-            var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-            if (deg < 0f) deg += 360f
-            val normalizedStart = ((startAngleDeg % 360f) + 360f) % 360f
-            val diff = (deg - normalizedStart + 360f) % 360f
-            if (diff <= sweepAngleDeg) {
-              val f = (diff / sweepAngleDeg).coerceIn(0f, 1f)
-              onChangeNow(minValue + f * (maxValue - minValue))
-            }
+          onDoubleTap = {
+            isDragging = false
+            onDoubleTapReset.invoke()
           },
         )
       },
@@ -1067,10 +1129,10 @@ fun SonvaRotaryKnob(
         if (isLit) {
           // Soft LED bloom halo
           drawLine(
-            color = indicatorColor.copy(alpha = 0.36f),
+            color = indicatorColor.copy(alpha = 0.32f),
             start = p0,
             end = p1,
-            strokeWidth = tickStroke * 2.1f,
+            strokeWidth = tickStroke * 2.0f,
             cap = StrokeCap.Butt,
           )
           // Bright electric LED segment
@@ -1133,16 +1195,16 @@ fun SonvaRotaryKnob(
       val haloActive = if (bipolarFromCenter) abs(fraction - 0.5f) > 0.02f else fraction > 0.01f
       val rimAlpha = if (haloActive) 0.92f else 0.34f
       drawCircle(
-        color = indicatorColor.copy(alpha = if (haloActive) 0.30f else 0.10f),
+        color = indicatorColor.copy(alpha = if (haloActive) 0.28f else 0.10f),
         radius = radius + 1.4.dp.toPx(),
         center = center,
-        style = Stroke(width = 4.5.dp.toPx()),
+        style = Stroke(width = 4.2.dp.toPx()),
       )
       drawCircle(
         color = indicatorColor.copy(alpha = rimAlpha),
         radius = radius + 0.5.dp.toPx(),
         center = center,
-        style = Stroke(width = 1.6.dp.toPx()),
+        style = Stroke(width = 1.5.dp.toPx()),
       )
 
       // 4. Conical spun-metal brushed aluminum dial face (Image 1 & Image 2)
@@ -1198,7 +1260,6 @@ fun SonvaRotaryKnob(
       rotate(degrees = currentAngle, pivot = center) {
         val start = Offset(center.x + radius * 0.44f, center.y)
         val end = Offset(center.x + radius * 0.95f, center.y)
-        // Subtle light chamfer beside the milled notch
         drawLine(
           color = Color.White.copy(alpha = 0.45f),
           start = Offset(start.x, start.y + 0.9.dp.toPx()),
@@ -1206,7 +1267,6 @@ fun SonvaRotaryKnob(
           strokeWidth = 1.2.dp.toPx(),
           cap = StrokeCap.Butt,
         )
-        // Dark machined indicator notch
         drawLine(
           color = Color(0xFF151A20),
           start = start,
@@ -1215,6 +1275,227 @@ fun SonvaRotaryKnob(
           cap = StrokeCap.Butt,
         )
       }
+    }
+  }
+}
+
+@Composable
+fun SonvaHorizontalBalanceSlider(
+  value: Float,
+  palette: SonvaAudioPalette,
+  contentDescriptionText: String,
+  stateText: String,
+  onValueChange: (Float) -> Unit,
+  modifier: Modifier = Modifier,
+  enabled: Boolean = true,
+  onDoubleTapReset: (() -> Unit)? = null,
+) {
+  val onChangeNow by rememberUpdatedState(onValueChange)
+  val externalFrac = ((value + 1f) / 2f).coerceIn(0f, 1f)
+  var isDragging by remember { mutableStateOf(false) }
+  var dragFrac by remember { mutableFloatStateOf(externalFrac) }
+  val normalized = if (isDragging) dragFrac else externalFrac
+  var trackWidthPx by remember { mutableFloatStateOf(1f) }
+  var trackLeftPx by remember { mutableFloatStateOf(14f) }
+
+  fun emitBalance(rawFrac: Float) {
+    val clamped = rawFrac.coerceIn(0f, 1f)
+    val rawBalance = clamped * 2f - 1f
+    val snapped = if (abs(rawBalance) < 0.04f) 0f else rawBalance.coerceIn(-1f, 1f)
+    onChangeNow(snapped)
+  }
+
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .height(44.dp)
+      .alpha(if (enabled) 1f else 0.45f)
+      .semantics {
+        contentDescription = contentDescriptionText
+        stateDescription = stateText
+        progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(-1f, 1f), -1f..1f)
+        if (enabled) {
+          setProgress { target ->
+            val clamped = target.coerceIn(-1f, 1f)
+            onChangeNow(if (abs(clamped) < 0.04f) 0f else clamped)
+            true
+          }
+        } else {
+          disabled()
+        }
+      }
+      .pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        val captureSlop = viewConfiguration.touchSlop * 0.35f
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false)
+          var activeDrag = false
+          var accumDx = 0f
+          var accumDy = 0f
+
+          while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
+            if (!change.pressed) {
+              if (activeDrag) {
+                change.consume()
+                isDragging = false
+              }
+              break
+            }
+            val delta = change.position - change.previousPosition
+            accumDx += delta.x
+            accumDy += delta.y
+            if (!activeDrag && hypot(accumDx, accumDy) > captureSlop && abs(accumDx) >= abs(accumDy) * 0.6f) {
+              activeDrag = true
+              isDragging = true
+            }
+            if (activeDrag && trackWidthPx > 1f) {
+              change.consume()
+              val nextFrac = ((change.position.x - trackLeftPx) / trackWidthPx).coerceIn(0f, 1f)
+              dragFrac = nextFrac
+              emitBalance(nextFrac)
+            }
+          }
+        }
+      }
+      .pointerInput(enabled, onDoubleTapReset) {
+        if (!enabled) return@pointerInput
+        detectTapGestures(
+          onDoubleTap = {
+            isDragging = false
+            onDoubleTapReset?.invoke()
+          },
+          onTap = { offset ->
+            if (trackWidthPx > 1f) {
+              val tappedFrac = ((offset.x - trackLeftPx) / trackWidthPx).coerceIn(0f, 1f)
+              emitBalance(tappedFrac)
+            }
+          },
+        )
+      },
+    contentAlignment = Alignment.Center,
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val sidePad = 14.dp.toPx()
+      trackLeftPx = sidePad
+      trackWidthPx = (size.width - 2f * sidePad).coerceAtLeast(1f)
+      val trackH = 5.5.dp.toPx()
+      val centerY = size.height / 2f
+      val centerX = sidePad + trackWidthPx * 0.5f
+      val thumbX = sidePad + normalized * trackWidthPx
+
+      // Calibration tick marks above & below horizontal slot
+      val tickCount = 16
+      for (t in 0..tickCount) {
+        val tx = sidePad + (t.toFloat() / tickCount) * trackWidthPx
+        val isMajor = t == 0 || t == tickCount / 2 || t == tickCount
+        val innerY = trackH / 2f + 2.5.dp.toPx()
+        val outerY = innerY + if (isMajor) 6.dp.toPx() else 3.5.dp.toPx()
+        val darkColor = Color.Black.copy(alpha = if (isMajor) 0.45f else 0.24f)
+        val lightColor = Color.White.copy(alpha = if (isMajor) 0.22f else 0.10f)
+        val strokeW = if (isMajor) 1.dp.toPx() else 0.7.dp.toPx()
+        drawLine(darkColor, Offset(tx, centerY - outerY), Offset(tx, centerY - innerY), strokeW)
+        drawLine(lightColor, Offset(tx + 0.7.dp.toPx(), centerY - outerY), Offset(tx + 0.7.dp.toPx(), centerY - innerY), 0.5.dp.toPx())
+        drawLine(darkColor, Offset(tx, centerY + innerY), Offset(tx, centerY + outerY), strokeW)
+        drawLine(lightColor, Offset(tx + 0.7.dp.toPx(), centerY + innerY), Offset(tx + 0.7.dp.toPx(), centerY + outerY), 0.5.dp.toPx())
+      }
+
+      // Recessed horizontal slot
+      drawRoundRect(
+        brush = Brush.verticalGradient(
+          0.0f to Color(0xFF06080B),
+          0.5f to Color(0xFF14181D),
+          1.0f to Color(0xFF090C10),
+          startY = centerY - trackH / 2f,
+          endY = centerY + trackH / 2f,
+        ),
+        topLeft = Offset(sidePad, centerY - trackH / 2f),
+        size = Size(trackWidthPx, trackH),
+        cornerRadius = CornerRadius(trackH / 2f),
+      )
+
+      drawRoundRect(
+        brush = Brush.horizontalGradient(
+          listOf(Color.Black.copy(alpha = 0.7f), Color.White.copy(alpha = 0.22f)),
+        ),
+        topLeft = Offset(sidePad, centerY - trackH / 2f),
+        size = Size(trackWidthPx, trackH),
+        style = Stroke(width = 0.8.dp.toPx()),
+        cornerRadius = CornerRadius(trackH / 2f),
+      )
+
+      // Glowing bar from center (0) to active thumb
+      val spanStart = minOf(centerX, thumbX)
+      val spanW = abs(thumbX - centerX)
+      if (spanW > 1.5f) {
+        drawRoundRect(
+          color = palette.accent.copy(alpha = 0.22f),
+          topLeft = Offset(spanStart, centerY - trackH * 1.15f),
+          size = Size(spanW, trackH * 2.3f),
+          cornerRadius = CornerRadius(trackH),
+        )
+        drawRoundRect(
+          brush = Brush.horizontalGradient(
+            colors = listOf(palette.accent, palette.accentIce, Color.White),
+            startX = centerX,
+            endX = thumbX,
+          ),
+          topLeft = Offset(spanStart, centerY - trackH * 0.38f),
+          size = Size(spanW, trackH * 0.76f),
+          cornerRadius = CornerRadius(trackH * 0.4f),
+        )
+      }
+
+      // 3D Machined horizontal saddle cap
+      val capW = 24.dp.toPx()
+      val capH = 22.dp.toPx()
+      val capLeft = thumbX - capW / 2f
+      val capTop = centerY - capH / 2f
+      val capCorner = CornerRadius(2.5.dp.toPx())
+
+      drawRoundRect(
+        color = Color.Black.copy(alpha = 0.36f),
+        topLeft = Offset(capLeft + 2.5.dp.toPx(), capTop + 3.5.dp.toPx()),
+        size = Size(capW, capH),
+        cornerRadius = CornerRadius(3.dp.toPx()),
+      )
+      drawRoundRect(
+        brush = Brush.horizontalGradient(
+          0.00f to Color(0xFFFAFDFE),
+          0.16f to Color(0xFFD0D9E2),
+          0.26f to Color(0xFF5D6670),
+          0.36f to Color(0xFFA7B1BC),
+          0.50f to Color(0xFF1F252C),
+          0.64f to Color(0xFFA7B1BC),
+          0.74f to Color(0xFF5D6670),
+          0.86f to Color(0xFFE7EEF4),
+          1.00f to Color(0xFF424952),
+          startX = capLeft,
+          endX = capLeft + capW,
+        ),
+        topLeft = Offset(capLeft, capTop),
+        size = Size(capW, capH),
+        cornerRadius = capCorner,
+      )
+      drawRoundRect(
+        brush = Brush.linearGradient(
+          colors = listOf(Color.White.copy(alpha = 0.9f), Color(0xFF282F36)),
+          start = Offset(capLeft, capTop),
+          end = Offset(capLeft + capW, capTop + capH),
+        ),
+        topLeft = Offset(capLeft, capTop),
+        size = Size(capW, capH),
+        style = Stroke(width = 0.9.dp.toPx()),
+        cornerRadius = capCorner,
+      )
+      // Vertical center calibration line
+      drawLine(
+        color = if (abs(normalized - 0.5f) < 0.02f) palette.accentIce else Color(0xFF14181E),
+        start = Offset(thumbX, capTop + 1.dp.toPx()),
+        end = Offset(thumbX, capTop + capH - 1.dp.toPx()),
+        strokeWidth = 1.8.dp.toPx(),
+      )
     }
   }
 }
@@ -1290,26 +1571,40 @@ fun SonvaSlideDrawerOverlay(
             ),
             shape = drawerShape,
           )
-          .statusBarsPadding()
           .navigationBarsPadding()
           .testTag("sonva_drawer_panel"),
       ) {
-        Row(
+        Box(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 34.dp, bottom = 30.dp),
-          horizontalArrangement = Arrangement.Center,
-          verticalAlignment = Alignment.CenterVertically,
+            .then(
+              if (!palette.isLight) {
+                Modifier.background(palette.brushedMetalHorizontal)
+              } else {
+                Modifier
+              },
+            )
+            .statusBarsPadding(),
         ) {
-          SonvaLogoBadge(palette = palette, size = 48.dp, lightEmboss = true)
-          Spacer(modifier = Modifier.width(12.dp))
-          Text(
-            text = strings.appBrandTitle,
-            color = Color(0xFF45505C),
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.5.sp,
-          )
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 26.dp, bottom = 26.dp, start = 16.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            SonvaLogoBadge(palette = palette, size = 46.dp, lightEmboss = palette.isLight)
+            Spacer(modifier = Modifier.width(12.dp))
+            Image(
+              painter = painterResource(if (palette.isLight) R.drawable.sonva_b else R.drawable.sonva_w),
+              contentDescription = strings.appBrandTitle,
+              contentScale = ContentScale.Fit,
+              alignment = Alignment.CenterStart,
+              modifier = Modifier
+                .height(24.dp)
+                .testTag("sonva_drawer_wordmark"),
+            )
+          }
         }
 
         Box(
@@ -1331,7 +1626,6 @@ fun SonvaSlideDrawerOverlay(
             SonvaDrawerItem.PROFILES -> Icons.Outlined.AccountCircle
             SonvaDrawerItem.PEGEL_AUDIO_SETTINGS -> Icons.Outlined.Tune
             SonvaDrawerItem.BACKUP_RESTORE -> Icons.Outlined.Storage
-            SonvaDrawerItem.APPLICATION_SETTINGS -> Icons.Outlined.Settings
             SonvaDrawerItem.HELP_ABOUT -> Icons.Outlined.Info
           }
           val label = strings.drawerLabel(item)
