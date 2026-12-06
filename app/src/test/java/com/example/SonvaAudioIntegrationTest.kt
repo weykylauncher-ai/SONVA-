@@ -232,9 +232,9 @@ class SonvaAudioIntegrationTest {
 
     // 10 real Pegel frequency labels (31..16k) & sliders
     for (i in 0 until BAND_COUNT) {
-      composeRule.onNodeWithTag("sonva_eq_band_$i").assertIsDisplayed()
-      composeRule.onNodeWithTag("sonva_eq_freq_$i").assertIsDisplayed()
-      composeRule.onNodeWithText(bandLabel(BAND_CENTERS_HZ[i])).assertIsDisplayed()
+      composeRule.onNodeWithTag("sonva_eq_band_$i").performScrollTo().assertIsDisplayed()
+      composeRule.onNodeWithTag("sonva_eq_freq_$i").performScrollTo().assertIsDisplayed()
+      composeRule.onNodeWithText(bandLabel(BAND_CENTERS_HZ[i])).performScrollTo().assertIsDisplayed()
     }
 
     // Switch visualizer style via real callback
@@ -243,16 +243,17 @@ class SonvaAudioIntegrationTest {
     assertEquals(VisualizerStyle.AUDIO_WAVE, vizStyleFlow.value)
 
     // Quick preset click -> updates PegelSoundViewModel SoundState
-    composeRule.onNodeWithTag("sonva_quick_preset_bass").performClick()
+    composeRule.onNodeWithTag("sonva_quick_preset_bass").performScrollTo().performClick()
     awaitUi(soundVm.ui) { it.state.presetId == "bass" }
     assertEquals(6f, soundVm.ui.value.state.gainsDb[0], 0.01f)
 
     // Modify band 3 via accessibility SetProgress -> preset becomes Custom (null), save custom preset
     composeRule.onNodeWithTag("sonva_eq_band_3")
+      .performScrollTo()
       .performSemanticsAction(SemanticsActions.SetProgress) { it(4.5f) }
     awaitUi(soundVm.ui) { it.state.presetId == null && it.state.gainsDb[3] == 4.5f }
 
-    composeRule.onNodeWithTag("sonva_save_or_reset_btn").performClick()
+    composeRule.onNodeWithTag("sonva_save_or_reset_btn").performScrollTo().performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("pegel_name_dialog_input").performTextInput("Studio Mix")
     composeRule.onNodeWithTag("pegel_name_dialog_save").performClick()
@@ -260,7 +261,7 @@ class SonvaAudioIntegrationTest {
     assertNotNull(savedUi.state.presetId)
 
     // Reset button resets back to Flat
-    composeRule.onNodeWithTag("sonva_save_or_reset_btn").performClick()
+    composeRule.onNodeWithTag("sonva_save_or_reset_btn").performScrollTo().performClick()
     awaitUi(soundVm.ui) { it.state.presetId == "flat" && it.state.gainsDb[3] == 0f }
 
     // Open full Pegel preset sheet and pick Treble (outside the 5 quick-preset slots)

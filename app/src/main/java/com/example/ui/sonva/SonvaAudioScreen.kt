@@ -290,6 +290,18 @@ fun SonvaAudioScreenContent(
             ) {
               when (activeTab) {
                 SonvaMainTab.EQUALIZER -> {
+                  SonvaSpectrumCard(
+                    frame = visualizerFrame,
+                    style = visualizerStyle,
+                    dspEnabled = soundUi.enabled,
+                    isPlaying = playbackState.playing,
+                    micGranted = micGranted,
+                    visualizerNeedsMic = visualizerNeedsMic,
+                    palette = palette,
+                    onSelectStyle = onSelectVisualizerStyle,
+                    onRequestMicPermission = onRequestMicPermission,
+                  )
+
                   EqualizerTabContent(
                     state = soundUi.state,
                     presets = soundUi.presets,
@@ -301,18 +313,6 @@ fun SonvaAudioScreenContent(
                     onOpenAllPresets = { showPresetsSheet = true },
                     onSaveCustomPreset = { askPresetName = true },
                     onResetEqualizer = onResetEqualizer,
-                  )
-
-                  SonvaSpectrumCard(
-                    frame = visualizerFrame,
-                    style = visualizerStyle,
-                    dspEnabled = soundUi.enabled,
-                    isPlaying = playbackState.playing,
-                    micGranted = micGranted,
-                    visualizerNeedsMic = visualizerNeedsMic,
-                    palette = palette,
-                    onSelectStyle = onSelectVisualizerStyle,
-                    onRequestMicPermission = onRequestMicPermission,
                   )
                 }
 

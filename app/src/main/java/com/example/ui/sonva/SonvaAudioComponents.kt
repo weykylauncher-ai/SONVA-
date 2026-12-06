@@ -42,7 +42,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -58,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -116,19 +117,22 @@ fun SonvaTopBar(
       .background(palette.brushedMetalHorizontal)
       .border(BorderStroke(1.dp, palette.borderLowlight))
       .statusBarsPadding()
-      .padding(horizontal = 10.dp, vertical = 8.dp),
+      .padding(horizontal = 8.dp, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       IconButton(
         onClick = onBackClick,
-        modifier = Modifier.testTag("sonva_audio_back_button"),
+        modifier = Modifier
+          .size(40.dp)
+          .testTag("sonva_audio_back_button"),
       ) {
         Icon(
           imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
           contentDescription = strings.backContentDescription,
-          tint = palette.textPrimary,
+          tint = palette.textPrimary.copy(alpha = 0.9f),
+          modifier = Modifier.size(20.dp),
         )
       }
       Spacer(modifier = Modifier.width(2.dp))
@@ -138,8 +142,8 @@ fun SonvaTopBar(
         text = strings.appBrandTitle,
         color = palette.textPrimary,
         fontSize = 20.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 2.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 1.5.sp,
         maxLines = 1,
       )
     }
@@ -163,24 +167,37 @@ fun SonvaLogoBadge(
   palette: SonvaAudioPalette,
   size: Dp,
   modifier: Modifier = Modifier,
+  lightEmboss: Boolean = false,
 ) {
   Box(
     modifier = modifier
       .size(size)
-      .shadow(4.dp, CircleShape)
+      .shadow(if (lightEmboss) 6.dp else 4.dp, CircleShape)
       .clip(CircleShape)
       .background(
-        Brush.radialGradient(
-          colors = listOf(palette.metalLight, palette.metalMid, palette.metalDark),
-        ),
+        if (lightEmboss) {
+          Brush.radialGradient(
+            colors = listOf(Color(0xFFF3F7FA), Color(0xFFBDC7D1), Color(0xFF7B8692)),
+          )
+        } else {
+          Brush.radialGradient(
+            colors = listOf(palette.metalLight, palette.metalMid, palette.panelDark),
+          )
+        },
       )
-      .border(1.5.dp, palette.borderHighlight.copy(alpha = 0.85f), CircleShape),
+      .border(
+        width = 2.dp,
+        brush = Brush.verticalGradient(
+          listOf(Color.White.copy(alpha = 0.85f), palette.borderLowlight.copy(alpha = 0.8f)),
+        ),
+        shape = CircleShape,
+      ),
     contentAlignment = Alignment.Center,
   ) {
     Text(
       text = "S",
-      color = palette.textPrimary,
-      fontSize = (size.value * 0.52f).sp,
+      color = if (lightEmboss) Color(0xFF45505C) else palette.textPrimary,
+      fontSize = (size.value * 0.54f).sp,
       fontWeight = FontWeight.ExtraBold,
     )
   }
@@ -194,54 +211,72 @@ fun SonvaMainTabs(
   modifier: Modifier = Modifier,
 ) {
   val strings = LocalSonvaAudioStrings.current
-  Row(
+  Box(
     modifier = modifier
       .fillMaxWidth()
       .background(palette.screenBackground)
-      .padding(horizontal = 12.dp, vertical = 8.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+      .padding(horizontal = 14.dp, vertical = 8.dp),
   ) {
-    SonvaMainTab.entries.forEach { tab ->
-      val isSelected = tab == activeTab
-      val label = if (tab == SonvaMainTab.EQUALIZER) strings.tabEqualizer else strings.tabKnobs
-      val tag = if (tab == SonvaMainTab.EQUALIZER) "sonva_tab_equalizer" else "sonva_tab_knobs"
-      Box(
-        modifier = Modifier
-          .weight(1f)
-          .heightIn(min = 48.dp)
-          .clip(RoundedCornerShape(10.dp))
-          .background(
-            if (isSelected) palette.brushedMetalDiagonal
-            else Brush.verticalGradient(listOf(palette.panelDark, palette.slotTrackDark.copy(alpha = 0.78f))),
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(14.dp))
+        .background(palette.slotTrackDark)
+        .border(1.dp, palette.metalDark.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+        .padding(3.dp),
+      horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      SonvaMainTab.entries.forEach { tab ->
+        val isSelected = tab == activeTab
+        val label = if (tab == SonvaMainTab.EQUALIZER) strings.tabEqualizer else strings.tabKnobs
+        val tag = if (tab == SonvaMainTab.EQUALIZER) "sonva_tab_equalizer" else "sonva_tab_knobs"
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(
+              if (isSelected) {
+                Brush.verticalGradient(
+                  listOf(palette.metalMid, palette.metalDark, palette.panelDark),
+                )
+              } else {
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+              },
+            )
+            .border(
+              width = if (isSelected) 1.dp else 0.dp,
+              color = if (isSelected) palette.borderHighlight.copy(alpha = 0.45f) else Color.Transparent,
+              shape = RoundedCornerShape(11.dp),
+            )
+            .semantics {
+              selected = isSelected
+            }
+            .clickable(role = Role.Tab) { onTabSelected(tab) }
+            .testTag(tag),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = label,
+            color = if (isSelected) palette.accentIce else palette.textSecondary.copy(alpha = 0.75f),
+            fontSize = 15.sp,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
-          .border(
-            width = 1.dp,
-            color = if (isSelected) palette.accent.copy(alpha = 0.65f) else palette.borderLowlight,
-            shape = RoundedCornerShape(10.dp),
-          )
-          .semantics {
-            selected = isSelected
+          if (isSelected) {
+            Box(
+              modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(0.76f)
+                .height(2.5.dp)
+                .background(
+                  Brush.horizontalGradient(
+                    listOf(Color.Transparent, palette.accentIce, palette.accentIce, Color.Transparent),
+                  ),
+                ),
+            )
           }
-          .clickable(role = Role.Tab) { onTabSelected(tab) }
-          .testTag(tag),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = label,
-          color = if (isSelected) palette.textPrimary else palette.textSecondary,
-          fontSize = 15.sp,
-          fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        if (isSelected) {
-          Box(
-            modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .fillMaxWidth(0.75f)
-              .height(2.5.dp)
-              .background(palette.accent, RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)),
-          )
         }
       }
     }
@@ -257,7 +292,7 @@ fun SonvaMetalSwitch(
   modifier: Modifier = Modifier,
 ) {
   val strings = LocalSonvaAudioStrings.current
-  val trackWidth = 64.dp
+  val trackWidth = 66.dp
   val trackHeight = 30.dp
   val thumbSize = 24.dp
 
@@ -277,12 +312,11 @@ fun SonvaMetalSwitch(
         .height(trackHeight)
         .clip(RoundedCornerShape(50))
         .background(
-          if (checked) Brush.horizontalGradient(listOf(palette.metalMid, palette.accent.copy(alpha = 0.45f)))
-          else Brush.horizontalGradient(listOf(palette.slotTrackDark, palette.panelDark)),
+          Brush.verticalGradient(listOf(palette.slotTrackDark, palette.panelDark)),
         )
         .border(
           1.dp,
-          if (checked) palette.accent.copy(alpha = 0.7f) else palette.borderLowlight,
+          if (checked) palette.borderHighlight.copy(alpha = 0.55f) else palette.borderLowlight,
           RoundedCornerShape(50),
         )
         .padding(horizontal = 3.dp),
@@ -291,20 +325,20 @@ fun SonvaMetalSwitch(
       if (checked) {
         Text(
           text = strings.switchOn,
-          color = palette.textPrimary,
-          fontSize = 10.sp,
+          color = palette.accentIce,
+          fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(start = 7.dp),
+          modifier = Modifier.padding(start = 8.dp),
         )
       } else {
         Text(
           text = strings.switchOff,
-          color = palette.textSecondary,
+          color = palette.textSecondary.copy(alpha = 0.72f),
           fontSize = 10.sp,
           fontWeight = FontWeight.Bold,
           modifier = Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = 6.dp),
+            .padding(end = 7.dp),
         )
       }
 
@@ -312,14 +346,14 @@ fun SonvaMetalSwitch(
         modifier = Modifier
           .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
           .size(thumbSize)
-          .shadow(3.dp, CircleShape)
+          .shadow(4.dp, CircleShape)
           .clip(CircleShape)
           .background(
             Brush.radialGradient(
-              listOf(Color.White.copy(alpha = 0.94f), palette.metalLight, palette.metalDark),
+              listOf(Color.White, palette.knobCapHighlight, palette.metalMid, palette.metalDark),
             ),
           )
-          .border(0.6.dp, palette.borderHighlight, CircleShape),
+          .border(0.8.dp, Color.White.copy(alpha = 0.8f), CircleShape),
       )
     }
   }
@@ -343,7 +377,7 @@ fun SonvaSpectrumCard(
   val latestPlaying by rememberUpdatedState(isPlaying)
   val hasSignalAccess = micGranted || !visualizerNeedsMic
 
-  val bandCount = 24
+  val bandCount = 26
   val waveCount = 48
   val animBins = remember { FloatArray(bandCount) }
   val animPeaks = remember { FloatArray(bandCount) }
@@ -416,12 +450,17 @@ fun SonvaSpectrumCard(
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(16.dp))
-      .padding(12.dp)
+      .sonvaBevelCard(palette = palette, shape = RoundedCornerShape(18.dp))
+      .padding(horizontal = 12.dp, vertical = 10.dp)
       .testTag("sonva_spectrum_card"),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(12.dp))
+        .background(palette.slotTrackDark)
+        .border(1.dp, palette.borderLowlight, RoundedCornerShape(12.dp))
+        .padding(3.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       VisualizerStyle.entries.forEachIndexed { index, option ->
@@ -430,15 +469,18 @@ fun SonvaSpectrumCard(
           modifier = Modifier
             .weight(1f)
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(9.dp))
             .background(
-              if (isSelected) Brush.verticalGradient(listOf(palette.accent.copy(alpha = 0.88f), palette.accentGlow))
-              else Brush.verticalGradient(listOf(palette.panelDark.copy(alpha = 0.78f), palette.slotTrackDark.copy(alpha = 0.78f))),
+              if (isSelected) {
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.92f), palette.accentIce, palette.accent))
+              } else {
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+              },
             )
             .border(
-              width = 1.dp,
-              color = if (isSelected) palette.accent else palette.borderLowlight,
-              shape = RoundedCornerShape(8.dp),
+              width = if (isSelected) 1.dp else 0.dp,
+              color = if (isSelected) Color.White.copy(alpha = 0.7f) else Color.Transparent,
+              shape = RoundedCornerShape(9.dp),
             )
             .semantics { selected = isSelected }
             .clickable { onSelectStyle(option) }
@@ -447,7 +489,7 @@ fun SonvaSpectrumCard(
         ) {
           Text(
             text = strings.vizStyleLabel(option),
-            color = if (isSelected) palette.onAccent else palette.textSecondary,
+            color = if (isSelected) Color(0xFF101820) else palette.textSecondary,
             fontSize = 11.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
@@ -457,16 +499,16 @@ fun SonvaSpectrumCard(
         if (index < VisualizerStyle.entries.lastIndex) {
           Box(
             modifier = Modifier
-              .padding(horizontal = 3.dp)
+              .padding(horizontal = 2.dp)
               .width(1.dp)
               .height(18.dp)
-              .background(palette.textSecondary.copy(alpha = 0.25f)),
+              .background(palette.borderHighlight.copy(alpha = 0.25f)),
           )
         }
       }
     }
 
-    Spacer(modifier = Modifier.height(12.dp))
+    Spacer(modifier = Modifier.height(10.dp))
 
     if (visualizerNeedsMic && !micGranted && dspEnabled) {
       Row(
@@ -479,14 +521,14 @@ fun SonvaSpectrumCard(
       ) {
         Text(
           text = strings.vizMicHint,
-          color = palette.textSecondary,
+          color = palette.textOnSteelBottom,
           fontSize = 12.sp,
           modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
         Button(
           onClick = onRequestMicPermission,
-          colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+          colors = ButtonDefaults.buttonColors(containerColor = palette.accentIce, contentColor = palette.onAccent),
           modifier = Modifier.testTag("sonva_viz_grant_mic"),
         ) {
           Text(strings.vizGrantMic, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -496,59 +538,59 @@ fun SonvaSpectrumCard(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .height(72.dp)
+          .height(74.dp)
           .padding(horizontal = 4.dp),
       ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
           @Suppress("UNUSED_VARIABLE")
           val tick = renderTick
-          val baselineY = size.height - 6.dp.toPx()
+          val baselineY = size.height - 4.dp.toPx()
           val maxBarHeight = (baselineY - 4.dp.toPx()).coerceAtLeast(4f)
 
           when (style) {
             VisualizerStyle.SPECTRUM_BARS,
             VisualizerStyle.LED_MATRIX,
             -> {
-              val gap = 4.dp.toPx()
-              val barWidth = ((size.width - gap * (bandCount - 1)) / bandCount).coerceAtLeast(3.dp.toPx())
+              val gap = 3.5.dp.toPx()
+              val barWidth = ((size.width - gap * (bandCount - 1)) / bandCount).coerceAtLeast(2.5.dp.toPx())
               for (i in 0 until bandCount) {
                 val x = i * (barWidth + gap)
                 val v = animBins[i].coerceIn(0f, 1f)
-                val barH = max(2.dp.toPx(), v * maxBarHeight)
+                val barH = max(3.dp.toPx(), v * maxBarHeight)
                 if (style == VisualizerStyle.LED_MATRIX) {
-                  val segments = 8
-                  val segGap = 2.dp.toPx()
+                  val segments = 9
+                  val segGap = 1.8.dp.toPx()
                   val segH = ((maxBarHeight - segGap * (segments - 1)) / segments).coerceAtLeast(2f)
-                  val activeSegs = (v * segments).roundToInt()
+                  val activeSegs = max(1, (v * segments).roundToInt())
                   for (s in 0 until segments) {
                     val sy = baselineY - (s + 1) * segH - s * segGap
-                    val lit = s < activeSegs
+                    val lit = if (latestPlaying && dspEnabled) s < activeSegs else s == 0
                     drawRoundRect(
                       color = if (lit) {
-                        if (s >= segments - 2) palette.accent else palette.textPrimary.copy(alpha = 0.85f)
+                        if (s >= segments - 3) palette.accentIce else Color(0xFFD5DEE6).copy(alpha = 0.88f)
                       } else {
-                        palette.slotTrackDark.copy(alpha = 0.6f)
+                        palette.slotTrackDark.copy(alpha = 0.45f)
                       },
                       topLeft = Offset(x, sy),
                       size = Size(barWidth, segH),
-                      cornerRadius = CornerRadius(1.5.dp.toPx()),
+                      cornerRadius = CornerRadius(1.dp.toPx()),
                     )
                   }
                 } else {
                   drawRoundRect(
                     brush = Brush.verticalGradient(
-                      colors = listOf(palette.accent, palette.textPrimary.copy(alpha = 0.85f), palette.metalLight.copy(alpha = 0.7f)),
+                      colors = listOf(palette.accentIce, Color(0xFFDCE4EC), palette.metalDark),
                       startY = baselineY - barH,
                       endY = baselineY,
                     ),
                     topLeft = Offset(x, baselineY - barH),
                     size = Size(barWidth, barH),
-                    cornerRadius = CornerRadius(2.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx()),
                   )
                   val peakY = (baselineY - animPeaks[i] * maxBarHeight).coerceIn(2f, baselineY - 2f)
                   if (animPeaks[i] > 0.04f) {
                     drawRoundRect(
-                      color = palette.accent,
+                      color = palette.accentIce,
                       topLeft = Offset(x, peakY - 2.dp.toPx()),
                       size = Size(barWidth, 2.dp.toPx()),
                       cornerRadius = CornerRadius(1.dp.toPx()),
@@ -559,26 +601,26 @@ fun SonvaSpectrumCard(
             }
 
             VisualizerStyle.MIRROR_SYMMETRY -> {
-              val gap = 4.dp.toPx()
-              val barWidth = ((size.width - gap * (bandCount - 1)) / bandCount).coerceAtLeast(3.dp.toPx())
+              val gap = 3.5.dp.toPx()
+              val barWidth = ((size.width - gap * (bandCount - 1)) / bandCount).coerceAtLeast(2.5.dp.toPx())
               val centerY = size.height / 2f
               for (i in 0 until bandCount) {
                 val x = i * (barWidth + gap)
-                val halfH = max(1.5.dp.toPx(), animBins[i] * (centerY - 4.dp.toPx()))
+                val halfH = max(2.dp.toPx(), animBins[i] * (centerY - 4.dp.toPx()))
                 drawRoundRect(
                   brush = Brush.verticalGradient(
-                    colors = listOf(palette.accent, palette.textPrimary.copy(alpha = 0.9f), palette.accent),
+                    colors = listOf(palette.accentIce, Color.White.copy(alpha = 0.9f), palette.accentIce),
                   ),
                   topLeft = Offset(x, centerY - halfH),
                   size = Size(barWidth, halfH * 2f),
-                  cornerRadius = CornerRadius(2.dp.toPx()),
+                  cornerRadius = CornerRadius(1.5.dp.toPx()),
                 )
               }
             }
 
             VisualizerStyle.AUDIO_WAVE -> {
               val midY = size.height / 2f
-              val amp = (size.height * 0.42f)
+              val amp = size.height * 0.42f
               wavePath.reset()
               for (i in 0 until waveCount) {
                 val x = (i.toFloat() / (waveCount - 1)) * size.width
@@ -587,7 +629,7 @@ fun SonvaSpectrumCard(
               }
               drawPath(
                 path = wavePath,
-                color = palette.accent,
+                color = palette.accentIce,
                 style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
               )
             }
@@ -609,7 +651,7 @@ fun SonvaSpectrumCard(
                 val r0 = maxR * 0.42f
                 val r1 = r0 + max(2.dp.toPx(), len)
                 drawLine(
-                  color = if (r % 2 == 0) palette.accent else palette.textPrimary.copy(alpha = 0.85f),
+                  color = if (r % 2 == 0) palette.accentIce else Color.White.copy(alpha = 0.85f),
                   start = Offset(cx + cos(angle) * r0, cy + sin(angle) * r0),
                   end = Offset(cx + cos(angle) * r1, cy + sin(angle) * r1),
                   strokeWidth = 2.5.dp.toPx(),
@@ -618,20 +660,13 @@ fun SonvaSpectrumCard(
               }
             }
           }
-
-          drawLine(
-            color = palette.borderHighlight.copy(alpha = 0.35f),
-            start = Offset(0f, baselineY + 3.dp.toPx()),
-            end = Offset(size.width, baselineY + 3.dp.toPx()),
-            strokeWidth = 1.dp.toPx(),
-          )
         }
 
         if (!dspEnabled || !isPlaying) {
           Text(
             text = if (!dspEnabled) strings.vizStandbyDspOff else strings.vizStandbyPaused,
-            color = palette.textSecondary.copy(alpha = 0.78f),
-            fontSize = 11.sp,
+            color = palette.textOnSteelBottom.copy(alpha = 0.82f),
+            fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier
               .align(Alignment.TopEnd)
@@ -672,8 +707,8 @@ fun VerticalFaderSlider(
   Box(
     modifier = modifier
       .width(28.dp)
-      .height(175.dp)
-      .alpha(if (enabled) 1f else 0.55f)
+      .height(178.dp)
+      .alpha(if (enabled) 1f else 0.52f)
       .semantics {
         contentDescription = bandDescription
         stateDescription = gainStateText
@@ -705,12 +740,13 @@ fun VerticalFaderSlider(
     Canvas(modifier = Modifier.fillMaxSize()) {
       val topPad = 12.dp.toPx()
       trackHeightPx = (size.height - 2f * topPad).coerceAtLeast(1f)
-      val trackW = 5.dp.toPx()
+      val trackW = 6.5.dp.toPx()
       val centerX = size.width / 2f
+      val bottomY = topPad + trackHeightPx
       val zeroY = topPad + trackHeightPx * 0.5f
       val thumbY = topPad + (1f - normalized) * trackHeightPx
 
-      // Full recessed dark track
+      // Full recessed dark black fader slot
       drawRoundRect(
         color = palette.slotTrackDark,
         topLeft = Offset(centerX - trackW / 2f, topPad),
@@ -718,53 +754,82 @@ fun VerticalFaderSlider(
         cornerRadius = CornerRadius(trackW / 2f),
       )
 
-      // Active glowing track segment between 0 dB center and thumb
-      val activeTop = minOf(zeroY, thumbY)
-      val activeH = abs(thumbY - zeroY)
-      if (activeH > 0.5f) {
+      // Subtle outer rim around the dark fader slot
+      drawRoundRect(
+        color = palette.borderHighlight.copy(alpha = 0.18f),
+        topLeft = Offset(centerX - trackW / 2f, topPad),
+        size = Size(trackW, trackHeightPx),
+        style = Stroke(width = 0.8.dp.toPx()),
+        cornerRadius = CornerRadius(trackW / 2f),
+      )
+
+      // Center 0 dB tick mark
+      drawLine(
+        color = palette.borderHighlight.copy(alpha = 0.45f),
+        start = Offset(centerX - 7.dp.toPx(), zeroY),
+        end = Offset(centerX + 7.dp.toPx(), zeroY),
+        strokeWidth = 1.dp.toPx(),
+      )
+
+      // Glowing icy accent bar filling from bottom (-12 dB) up to the fader cap (as in reference image)
+      val glowH = (bottomY - thumbY).coerceAtLeast(0f)
+      if (glowH > 1f) {
         drawRoundRect(
-          brush = Brush.verticalGradient(colors = listOf(palette.accent, palette.accentGlow)),
-          topLeft = Offset(centerX - trackW / 2f, activeTop),
-          size = Size(trackW, activeH),
+          brush = Brush.verticalGradient(
+            colors = listOf(Color.White.copy(alpha = 0.92f), palette.accentIce, palette.accent),
+            startY = thumbY,
+            endY = bottomY,
+          ),
+          topLeft = Offset(centerX - (trackW * 0.72f) / 2f, thumbY),
+          size = Size(trackW * 0.72f, glowH),
           cornerRadius = CornerRadius(trackW / 2f),
         )
       }
 
-      // Subtle center 0 dB tick
-      drawLine(
-        color = palette.borderHighlight.copy(alpha = 0.45f),
-        start = Offset(centerX - 8.dp.toPx(), zeroY),
-        end = Offset(centerX + 8.dp.toPx(), zeroY),
-        strokeWidth = 1.dp.toPx(),
-      )
-
-      // Brushed metallic fader cap with 3 recessed lines
+      // Beveled chrome metallic fader cap with 3 dark horizontal grip grooves
       val capW = 22.dp.toPx()
-      val capH = 22.dp.toPx()
+      val capH = 24.dp.toPx()
       val capTop = thumbY - capH / 2f
       drawRoundRect(
+        color = Color.Black.copy(alpha = 0.45f),
+        topLeft = Offset(centerX - capW / 2f, capTop + 2.dp.toPx()),
+        size = Size(capW, capH),
+        cornerRadius = CornerRadius(3.5.dp.toPx()),
+      )
+      drawRoundRect(
         brush = Brush.verticalGradient(
-          colors = listOf(palette.metalLight, palette.knobCapHighlight, palette.metalDark),
+          0.0f to Color(0xFFF1F5F8),
+          0.25f to Color(0xFFC5CFD9),
+          0.65f to Color(0xFF919CA8),
+          1.0f to Color(0xFF5D6772),
         ),
         topLeft = Offset(centerX - capW / 2f, capTop),
         size = Size(capW, capH),
-        cornerRadius = CornerRadius(4.dp.toPx()),
+        cornerRadius = CornerRadius(3.5.dp.toPx()),
       )
       drawRoundRect(
-        color = palette.borderHighlight.copy(alpha = 0.85f),
+        brush = Brush.verticalGradient(
+          listOf(Color.White.copy(alpha = 0.9f), palette.borderLowlight.copy(alpha = 0.85f)),
+        ),
         topLeft = Offset(centerX - capW / 2f, capTop),
         size = Size(capW, capH),
         style = Stroke(width = 1.dp.toPx()),
-        cornerRadius = CornerRadius(4.dp.toPx()),
+        cornerRadius = CornerRadius(3.5.dp.toPx()),
       )
 
       for (r in -1..1) {
         val lineY = thumbY + r * 4.5.dp.toPx()
         drawLine(
-          color = palette.slotTrackDark.copy(alpha = 0.75f),
-          start = Offset(centerX - 6.dp.toPx(), lineY),
-          end = Offset(centerX + 6.dp.toPx(), lineY),
-          strokeWidth = 1.4.dp.toPx(),
+          color = Color(0xFF2B323A),
+          start = Offset(centerX - 6.5.dp.toPx(), lineY),
+          end = Offset(centerX + 6.5.dp.toPx(), lineY),
+          strokeWidth = 1.5.dp.toPx(),
+        )
+        drawLine(
+          color = Color.White.copy(alpha = 0.45f),
+          start = Offset(centerX - 6.5.dp.toPx(), lineY + 1.2.dp.toPx()),
+          end = Offset(centerX + 6.5.dp.toPx(), lineY + 1.2.dp.toPx()),
+          strokeWidth = 0.7.dp.toPx(),
         )
       }
     }
@@ -786,8 +851,8 @@ fun SonvaRotaryKnob(
   sweepAngleDeg: Float = 270f,
   bipolarFromCenter: Boolean = false,
   enabled: Boolean = true,
-  indicatorColor: Color = palette.accent,
-  arcEndColor: Color = palette.accentGlow,
+  indicatorColor: Color = palette.accentIce,
+  arcEndColor: Color = palette.accent,
   onDoubleTapReset: (() -> Unit)? = null,
 ) {
   val onChangeNow by rememberUpdatedState(onValueChange)
@@ -797,7 +862,7 @@ fun SonvaRotaryKnob(
 
   Box(
     modifier = modifier
-      .size(knobSize + 14.dp)
+      .size(knobSize + 18.dp)
       .alpha(if (enabled) 1f else 0.45f)
       .semantics {
         contentDescription = contentDescriptionText
@@ -844,13 +909,28 @@ fun SonvaRotaryKnob(
     contentAlignment = Alignment.Center,
   ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
+      val radius = knobSize.toPx() / 2f
+      val center = Offset(size.width / 2f, size.height / 2f)
       val arcStroke = 4.dp.toPx()
-      val arcInset = 4.dp.toPx()
+      val arcInset = 4.5.dp.toPx()
       val arcSize = Size(size.width - arcInset * 2, size.height - arcInset * 2)
 
-      // Dark unlit arc track
-      drawArc(
+      // Dark circular recessed well behind the metallic dial (visible in Image 1 & 2)
+      drawCircle(
         color = palette.slotTrackDark,
+        radius = radius + 6.dp.toPx(),
+        center = center,
+      )
+      drawCircle(
+        color = palette.borderHighlight.copy(alpha = 0.28f),
+        radius = radius + 6.5.dp.toPx(),
+        center = center,
+        style = Stroke(width = 1.dp.toPx()),
+      )
+
+      // Unlit circular track inside well
+      drawArc(
+        color = Color(0xFF1A2026),
         startAngle = startAngleDeg,
         sweepAngle = sweepAngleDeg,
         useCenter = false,
@@ -859,11 +939,20 @@ fun SonvaRotaryKnob(
         style = Stroke(width = arcStroke, cap = StrokeCap.Round),
       )
 
-      // Lit progress arc using active accent
+      // Glowing outer arc with soft aura
       if (bipolarFromCenter) {
         val midAngle = startAngleDeg + sweepAngleDeg * 0.5f
         val signedSweep = (fraction - 0.5f) * sweepAngleDeg
         if (abs(signedSweep) > 0.5f) {
+          drawArc(
+            color = indicatorColor.copy(alpha = 0.32f),
+            startAngle = midAngle,
+            sweepAngle = signedSweep,
+            useCenter = false,
+            topLeft = Offset(arcInset, arcInset),
+            size = arcSize,
+            style = Stroke(width = arcStroke * 2.1f, cap = StrokeCap.Round),
+          )
           drawArc(
             color = indicatorColor,
             startAngle = midAngle,
@@ -876,7 +965,16 @@ fun SonvaRotaryKnob(
         }
       } else if (fraction > 0.005f) {
         drawArc(
-          brush = Brush.sweepGradient(colors = listOf(arcEndColor, indicatorColor)),
+          color = indicatorColor.copy(alpha = 0.30f),
+          startAngle = startAngleDeg,
+          sweepAngle = sweepAngleDeg * fraction,
+          useCenter = false,
+          topLeft = Offset(arcInset, arcInset),
+          size = arcSize,
+          style = Stroke(width = arcStroke * 2.1f, cap = StrokeCap.Round),
+        )
+        drawArc(
+          brush = Brush.sweepGradient(colors = listOf(arcEndColor, indicatorColor, Color.White)),
           startAngle = startAngleDeg,
           sweepAngle = sweepAngleDeg * fraction,
           useCenter = false,
@@ -886,43 +984,70 @@ fun SonvaRotaryKnob(
         )
       }
 
-      // Flat brushed-metal face with bevel border
-      val radius = knobSize.toPx() / 2f
-      val center = Offset(size.width / 2f, size.height / 2f)
+      // Drop shadow under machined knob
+      drawCircle(
+        color = Color.Black.copy(alpha = 0.55f),
+        radius = radius + 1.dp.toPx(),
+        center = Offset(center.x, center.y + 2.dp.toPx()),
+      )
 
+      // Conical brushed-aluminum face (classic 4-quadrant lathe shine seen in Image 1 & 2)
+      drawCircle(
+        brush = Brush.sweepGradient(
+          colorStops = arrayOf(
+            0.00f to Color(0xFF6B7682),
+            0.12f to Color(0xFFDCE4EC),
+            0.25f to Color(0xFF8C97A3),
+            0.38f to Color(0xFF535D67),
+            0.50f to Color(0xFF6A7581),
+            0.62f to Color(0xFFE7EEF4),
+            0.75f to Color(0xFF9AA5B1),
+            0.88f to Color(0xFF525B65),
+            1.00f to Color(0xFF6B7682),
+          ),
+          center = center,
+        ),
+        radius = radius,
+        center = center,
+      )
+
+      // Subtle inner circular sheen
       drawCircle(
         brush = Brush.radialGradient(
-          colors = listOf(
-            palette.metalLight.copy(alpha = 0.92f),
-            palette.metalMid,
-            palette.metalDark,
-          ),
+          colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent, Color.Black.copy(alpha = 0.18f)),
           center = center,
           radius = radius,
         ),
         radius = radius,
         center = center,
       )
+
+      // Machined chrome edge bevel
       drawCircle(
-        color = palette.borderLowlight.copy(alpha = 0.55f),
-        radius = radius,
+        brush = Brush.verticalGradient(
+          listOf(Color.White.copy(alpha = 0.92f), Color(0xFF3A424B)),
+        ),
+        radius = radius - 0.6.dp.toPx(),
         center = center,
-        style = Stroke(width = 1.2.dp.toPx()),
-      )
-      drawCircle(
-        color = palette.borderHighlight.copy(alpha = 0.65f),
-        radius = (radius - 1.2.dp.toPx()).coerceAtLeast(1f),
-        center = center,
-        style = Stroke(width = 1.dp.toPx()),
+        style = Stroke(width = 1.6.dp.toPx()),
       )
 
-      // Illuminated pointer line on flat knob face
+      // Glowing indicator slot near rim with soft halo + bright center core
       rotate(degrees = currentAngle, pivot = center) {
+        val start = Offset(center.x + radius * 0.42f, center.y)
+        val end = Offset(center.x + radius * 0.84f, center.y)
         drawLine(
-          color = indicatorColor,
-          start = Offset(center.x + radius * 0.34f, center.y),
-          end = Offset(center.x + radius * 0.84f, center.y),
-          strokeWidth = 3.dp.toPx(),
+          color = indicatorColor.copy(alpha = 0.45f),
+          start = start,
+          end = end,
+          strokeWidth = 6.5.dp.toPx(),
+          cap = StrokeCap.Round,
+        )
+        drawLine(
+          color = lerp(indicatorColor, Color.White, 0.45f),
+          start = start,
+          end = end,
+          strokeWidth = 3.2.dp.toPx(),
           cap = StrokeCap.Round,
         )
       }
@@ -940,12 +1065,14 @@ fun SonvaSlideDrawerOverlay(
   modifier: Modifier = Modifier,
 ) {
   val strings = LocalSonvaAudioStrings.current
+  val drawerShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+
   Box(modifier = modifier.fillMaxSize()) {
     if (isOpen) {
       Box(
         modifier = Modifier
           .fillMaxSize()
-          .background(Color.Black.copy(alpha = 0.55f))
+          .background(Color.Black.copy(alpha = 0.56f))
           .clickable(onClick = onDismiss)
           .testTag("sonva_drawer_backdrop"),
       )
@@ -969,37 +1096,70 @@ fun SonvaSlideDrawerOverlay(
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .shadow(16.dp)
+          .shadow(20.dp, drawerShape)
+          .clip(drawerShape)
           .background(
             Brush.verticalGradient(
-              colors = listOf(
-                palette.metalLight.copy(alpha = 0.92f),
-                palette.metalMid,
-                palette.metalDark,
-              ),
+              0.0f to palette.drawerTop,
+              0.42f to palette.drawerMid,
+              1.0f to palette.drawerBottom,
             ),
           )
-          .border(BorderStroke(1.dp, palette.borderHighlight.copy(alpha = 0.5f)))
+          .drawWithCache {
+            val l1 = Color.White.copy(alpha = 0.07f)
+            val l2 = Color.Black.copy(alpha = 0.04f)
+            onDrawBehind {
+              val step = 2.5.dp.toPx()
+              var y = 0f
+              var i = 0
+              while (y < size.height) {
+                drawLine(if (i % 2 == 0) l1 else l2, Offset(0f, y), Offset(size.width, y), 1f)
+                y += step
+                i++
+              }
+            }
+          }
+          .border(
+            BorderStroke(
+              1.5.dp,
+              Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.92f), Color(0xFF535D67))),
+            ),
+            shape = drawerShape,
+          )
           .statusBarsPadding()
           .navigationBarsPadding()
           .testTag("sonva_drawer_panel"),
       ) {
-        Column(
+        Row(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 26.dp, bottom = 22.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(top = 34.dp, bottom = 30.dp),
+          horizontalArrangement = Arrangement.Center,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          SonvaLogoBadge(palette = palette, size = 54.dp)
-          Spacer(modifier = Modifier.height(10.dp))
+          SonvaLogoBadge(palette = palette, size = 48.dp, lightEmboss = true)
+          Spacer(modifier = Modifier.width(12.dp))
           Text(
             text = strings.appBrandTitle,
-            color = palette.textPrimary,
-            fontSize = 24.sp,
+            color = Color(0xFF45505C),
+            fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 3.sp,
+            letterSpacing = 2.5.sp,
           )
         }
+
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(Color(0xFF5D6772).copy(alpha = 0.55f)),
+        )
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(Color.White.copy(alpha = 0.45f)),
+        )
 
         SonvaDrawerItem.entries.forEach { item ->
           val isSelected = item == selectedItem
@@ -1015,33 +1175,60 @@ fun SonvaSlideDrawerOverlay(
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .heightIn(min = 58.dp)
+              .heightIn(min = 62.dp)
               .background(
-                if (isSelected) Brush.horizontalGradient(
-                  listOf(
-                    palette.accent.copy(alpha = 0.25f),
-                    palette.metalLight.copy(alpha = 0.45f),
-                    palette.metalMid.copy(alpha = 0.3f),
-                  ),
-                ) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)),
+                if (isSelected) {
+                  Brush.horizontalGradient(
+                    listOf(
+                      palette.accentIce.copy(alpha = 0.28f),
+                      Color.White.copy(alpha = 0.42f),
+                      palette.accentIce.copy(alpha = 0.22f),
+                    ),
+                  )
+                } else {
+                  Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                },
+              )
+              .then(
+                if (isSelected) {
+                  Modifier.border(
+                    BorderStroke(1.dp, Color.White.copy(alpha = 0.68f)),
+                  )
+                } else {
+                  Modifier
+                },
               )
               .clickable { onItemSelected(item) }
               .padding(horizontal = 20.dp)
               .testTag("sonva_drawer_${item.tagSuffix}"),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(
-              imageVector = icon,
-              contentDescription = label,
-              tint = palette.textPrimary.copy(alpha = if (isSelected) 1f else 0.85f),
-              modifier = Modifier.size(24.dp),
-            )
+            Box(
+              modifier = Modifier
+                .size(34.dp)
+                .shadow(2.dp, CircleShape)
+                .clip(CircleShape)
+                .background(
+                  Brush.radialGradient(
+                    listOf(Color(0xFFF6F9FC), Color(0xFFB7C2CD), Color(0xFF7D8894)),
+                  ),
+                )
+                .border(0.8.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color(0xFF2B343E),
+                modifier = Modifier.size(19.dp),
+              )
+            }
             Spacer(modifier = Modifier.width(16.dp))
             Text(
               text = label,
-              color = palette.textPrimary,
-              fontSize = 15.sp,
-              fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+              color = palette.drawerText,
+              fontSize = 16.sp,
+              fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -1051,7 +1238,13 @@ fun SonvaSlideDrawerOverlay(
             modifier = Modifier
               .fillMaxWidth()
               .height(1.dp)
-              .background(palette.borderLowlight.copy(alpha = 0.55f)),
+              .background(Color(0xFF5D6772).copy(alpha = 0.55f)),
+          )
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(1.dp)
+              .background(Color.White.copy(alpha = 0.42f)),
           )
         }
       }

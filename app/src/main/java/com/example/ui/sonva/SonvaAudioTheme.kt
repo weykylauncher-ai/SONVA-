@@ -10,7 +10,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -31,9 +33,16 @@ data class SonvaAudioPalette(
   val slotTrackDark: Color,
   val accent: Color,
   val accentGlow: Color,
+  val accentIce: Color,
   val warningAccent: Color,
   val textPrimary: Color,
   val textSecondary: Color,
+  val textOnSteelTop: Color,
+  val textOnSteelBottom: Color,
+  val drawerTop: Color,
+  val drawerMid: Color,
+  val drawerBottom: Color,
+  val drawerText: Color,
   val borderHighlight: Color,
   val borderLowlight: Color,
   val knobCapHighlight: Color,
@@ -45,16 +54,23 @@ data class SonvaAudioPalette(
 
   val brushedMetalVertical: Brush
     get() = Brush.verticalGradient(
-      colors = listOf(metalLight.copy(alpha = if (isLight) 0.92f else 0.65f), metalMid, metalDark),
+      colors = listOf(metalLight, metalMid, metalDark),
+    )
+
+  val brushedMetalPanel: Brush
+    get() = Brush.verticalGradient(
+      0.0f to metalLight,
+      0.38f to metalMid,
+      1.0f to metalDark,
     )
 
   val brushedMetalDiagonal: Brush
     get() = Brush.linearGradient(
-      colors = listOf(metalLight.copy(alpha = if (isLight) 0.95f else 0.55f), metalMid, metalDark),
+      colors = listOf(metalLight, metalMid, metalDark),
     )
 
   val onAccent: Color
-    get() = if (accent.luminance() > 0.55f) Color(0xFF0A141D) else Color.White
+    get() = if (accentIce.luminance() > 0.52f) Color(0xFF0C141C) else Color.White
 }
 
 @Composable
@@ -63,6 +79,7 @@ fun rememberSonvaAudioPalette(): SonvaAudioPalette {
   val accent = MaterialTheme.colorScheme.primary
   return remember(glass.isLight, accent) {
     val accentGlow = lerp(accent, Color.Black, 0.28f)
+    val accentIce = lerp(accent, Color.White, 0.42f)
     val warning = Color(0xFFFFA726)
     if (glass.isLight) {
       SonvaAudioPalette(
@@ -70,14 +87,21 @@ fun rememberSonvaAudioPalette(): SonvaAudioPalette {
         screenBackground = Color(0xFFE5EAF1),
         metalLight = Color(0xFFF6F9FC),
         metalMid = Color(0xFFD5DEE8),
-        metalDark = Color(0xFFB8C3D0),
+        metalDark = Color(0xFFB3BFCE),
         panelDark = Color(0xFFDDE4ED),
-        slotTrackDark = Color(0xFF98A4B5),
+        slotTrackDark = Color(0xFF8C99AA),
         accent = accent,
         accentGlow = accentGlow,
+        accentIce = accentIce,
         warningAccent = Color(0xFFE65100),
         textPrimary = Color(0xFF121923),
         textSecondary = Color(0xFF475569),
+        textOnSteelTop = Color(0xFF121923),
+        textOnSteelBottom = Color(0xFF1E293B),
+        drawerTop = Color(0xFFF4F7FA),
+        drawerMid = Color(0xFFDCE3EC),
+        drawerBottom = Color(0xFFC4CEDB),
+        drawerText = Color(0xFF121923),
         borderHighlight = Color(0xFFFFFFFF),
         borderLowlight = Color(0xFF9AA6B6),
         knobCapHighlight = Color(0xFFFFFFFF),
@@ -85,20 +109,27 @@ fun rememberSonvaAudioPalette(): SonvaAudioPalette {
     } else {
       SonvaAudioPalette(
         isLight = false,
-        screenBackground = Color(0xFF14181D),
-        metalLight = Color(0xFF5D6772),
-        metalMid = Color(0xFF3A414A),
-        metalDark = Color(0xFF23282F),
-        panelDark = Color(0xFF1B2026),
-        slotTrackDark = Color(0xFF0E1115),
+        screenBackground = Color(0xFF12161B),
+        metalLight = Color(0xFF838F9B),
+        metalMid = Color(0xFF56616D),
+        metalDark = Color(0xFF333B44),
+        panelDark = Color(0xFF181D23),
+        slotTrackDark = Color(0xFF0C0F13),
         accent = accent,
         accentGlow = accentGlow,
+        accentIce = accentIce,
         warningAccent = warning,
-        textPrimary = Color(0xFFEAF0F6),
-        textSecondary = Color(0xFF9AA5B1),
-        borderHighlight = Color(0xFF7B8794),
-        borderLowlight = Color(0xFF101317),
-        knobCapHighlight = Color(0xFF8C97A4),
+        textPrimary = Color(0xFFEDF2F7),
+        textSecondary = Color(0xFFC2CCD6),
+        textOnSteelTop = Color(0xFF141A21),
+        textOnSteelBottom = Color(0xFFDCE4EC),
+        drawerTop = Color(0xFFD5DDE5),
+        drawerMid = Color(0xFFA7B2BD),
+        drawerBottom = Color(0xFF77828E),
+        drawerText = Color(0xFF141A20),
+        borderHighlight = Color(0xFFB6C2CE),
+        borderLowlight = Color(0xFF0E1216),
+        knobCapHighlight = Color(0xFFDAE2EA),
       )
     }
   }
@@ -107,17 +138,40 @@ fun rememberSonvaAudioPalette(): SonvaAudioPalette {
 fun Modifier.sonvaBevelCard(
   palette: SonvaAudioPalette,
   shape: Shape = RoundedCornerShape(16.dp),
-  brush: Brush = palette.brushedMetalDiagonal,
-  elevation: Dp = 6.dp,
+  brush: Brush = palette.brushedMetalPanel,
+  elevation: Dp = 8.dp,
 ): Modifier = this
   .shadow(elevation = elevation, shape = shape, ambientColor = Color.Black, spotColor = Color.Black)
   .clip(shape)
   .background(brush)
+  .drawWithCache {
+    val lineColorLight = Color.White.copy(alpha = if (palette.isLight) 0.14f else 0.045f)
+    val lineColorDark = Color.Black.copy(alpha = if (palette.isLight) 0.03f else 0.055f)
+    onDrawBehind {
+      val step = 3.dp.toPx()
+      var y = 0f
+      var idx = 0
+      while (y < size.height) {
+        drawLine(
+          color = if (idx % 2 == 0) lineColorLight else lineColorDark,
+          start = Offset(0f, y),
+          end = Offset(size.width, y),
+          strokeWidth = 1f,
+        )
+        y += step
+        idx++
+      }
+    }
+  }
   .border(
     border = BorderStroke(
       width = 1.dp,
       brush = Brush.verticalGradient(
-        listOf(palette.borderHighlight.copy(alpha = 0.72f), palette.borderLowlight),
+        listOf(
+          palette.borderHighlight.copy(alpha = 0.78f),
+          palette.metalMid.copy(alpha = 0.35f),
+          palette.borderLowlight,
+        ),
       ),
     ),
     shape = shape,
