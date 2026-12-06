@@ -34,7 +34,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Storage
@@ -133,14 +133,14 @@ fun SonvaTopBar(
       IconButton(
         onClick = onBackClick,
         modifier = Modifier
-          .size(40.dp)
+          .size(48.dp)
           .testTag("sonva_audio_back_button"),
       ) {
         Icon(
-          imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
           contentDescription = strings.backContentDescription,
           tint = palette.textPrimary.copy(alpha = 0.9f),
-          modifier = Modifier.size(20.dp),
+          modifier = Modifier.size(28.dp),
         )
       }
       Spacer(modifier = Modifier.width(2.dp))

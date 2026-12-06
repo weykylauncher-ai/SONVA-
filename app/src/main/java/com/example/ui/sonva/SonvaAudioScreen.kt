@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryAlert
@@ -513,11 +513,14 @@ private fun SonvaDrawerSubPanel(
             navigationIcon = {
               IconButton(
                 onClick = onBack,
-                modifier = Modifier.testTag("sonva_subpanel_back_btn"),
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("sonva_subpanel_back_btn"),
               ) {
                 Icon(
-                  imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                  imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                   contentDescription = audioStrings.backContentDescription,
+                  modifier = Modifier.size(28.dp),
                 )
               }
             },

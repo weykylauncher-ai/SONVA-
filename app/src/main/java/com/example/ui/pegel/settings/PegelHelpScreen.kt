@@ -5,10 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BluetoothAudio
@@ -70,9 +71,15 @@ fun PegelHelpScreen(
         navigationIcon = {
           IconButton(
             onClick = onBack,
-            modifier = Modifier.testTag("pegel_help_back_btn"),
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("pegel_help_back_btn"),
           ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.dialogCancel)
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+              contentDescription = strings.dialogCancel,
+              modifier = Modifier.size(28.dp),
+            )
           }
         },
       )

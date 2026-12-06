@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
@@ -185,11 +185,14 @@ private fun PegelTopNavigationBar(
       ) {
         IconButton(
           onClick = onBack,
-          modifier = Modifier.testTag("pegel_back_to_sonva"),
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("pegel_back_to_sonva"),
         ) {
           Icon(
-            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
             contentDescription = backContentDescription,
+            modifier = Modifier.size(28.dp),
           )
         }
         Spacer(Modifier.width(4.dp))
