@@ -369,7 +369,6 @@ fun SonvaAudioScreenContent(
                       },
                       onMasterVolumeChange = onMasterVolumeChange,
                       onSelectReverb = { room ->
-                        ensurePegelEnabled()
                         onMutateSound { it.copy(reverb = room) }
                       },
                     )

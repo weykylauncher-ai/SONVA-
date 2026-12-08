@@ -31,6 +31,7 @@ import com.example.data.lyrics.LyricsParser
 import com.example.data.media.MediaStoreRepository
 import com.example.data.model.AppLanguage
 import com.example.data.model.QueueSource
+import com.example.data.model.SonvaThemeMode
 import com.example.data.preferences.StartupDestination
 import com.example.playback.QueueReorderResolver
 import com.example.ui.components.AppBackgroundLayer
@@ -114,6 +115,10 @@ fun SonvaApp(
   val prepState by libraryVm.prepState.collectAsStateWithLifecycle()
   val notifSettings by libraryVm.notificationSettings.collectAsStateWithLifecycle()
   val reorderHintShown by libraryVm.reorderHintShown.collectAsStateWithLifecycle()
+  val profileAvatarPath by libraryVm.profileAvatarPath.collectAsStateWithLifecycle()
+  val minAudioDurationSec by libraryVm.minAudioDurationSec.collectAsStateWithLifecycle()
+  val playbackBehavior by libraryVm.playbackBehavior.collectAsStateWithLifecycle()
+  val cacheStats by libraryVm.cacheStats.collectAsStateWithLifecycle()
 
   val playbackState by playerVm.playbackState.collectAsStateWithLifecycle()
   val visualizerFrame by playerVm.visualizerFrame.collectAsStateWithLifecycle()
@@ -485,6 +490,10 @@ fun SonvaApp(
             onOpenLyrics = { id -> navController.navigate(LyricsRoute(id)) },
             onOpenEqualizer = { navController.navigate(EqualizerRoute) },
             onOpenCutter = { id -> navController.navigate(AudioCutterRoute(id)) },
+            onSetPlaybackSpeed = playerVm::setPlaybackSpeed,
+            onStartSleepTimerMinutes = playerVm::startSleepTimerMinutes,
+            onSetSleepTimerEndOfTrack = playerVm::setSleepTimerEndOfTrack,
+            onCancelSleepTimer = playerVm::cancelSleepTimer,
           )
         }
 
@@ -528,6 +537,7 @@ fun SonvaApp(
             onSave = playerVm::saveCustomLyrics,
             onClear = playerVm::clearCustomLyrics,
             onBack = { navController.popBackStack() },
+            currentPositionMs = playbackState.positionMs,
           )
         }
 
@@ -575,6 +585,8 @@ fun SonvaApp(
             },
             fromHiddenVault = route.fromHiddenVault,
             manageFlagSecureLocally = false,
+            defaultResizeIndex = playbackBehavior.defaultVideoResizeMode,
+            autoRotateFullscreen = playbackBehavior.videoAutoRotateFullscreen,
           )
         }
 
@@ -652,6 +664,27 @@ fun SonvaApp(
             onOpenBackgroundEditor = { navController.navigate(BackgroundEditorRoute) },
             onOpenNotificationSettings = { navController.navigate(NotificationsSettingsRoute) },
             onBack = { navController.popBackStack() },
+            avatarPath = profileAvatarPath,
+            onPickAvatar = libraryVm::saveProfileAvatar,
+            onRemoveAvatar = libraryVm::removeProfileAvatar,
+            audioCount = allTracks.size,
+            videoCount = videos.size,
+            isRescanning = prepState.isPreparing,
+            onRescanLibrary = { libraryVm.scanAllMedia() },
+            minAudioDurationSec = minAudioDurationSec,
+            onSetMinAudioDurationSec = libraryVm::setMinAudioDurationSec,
+            cacheStats = cacheStats,
+            onClearCache = { libraryVm.clearAppCache() },
+            playbackBehavior = playbackBehavior,
+            onUpdatePlaybackBehavior = libraryVm::savePlaybackBehavior,
+            onOpenEqualizer = { navController.navigate(EqualizerRoute) },
+            vaultLockState = vaultLockState,
+            onSetupVaultPin = libraryVm.videoController::setupPin,
+            onChangeVaultPin = libraryVm.videoController::changePin,
+            onToggleVaultBiometric = libraryVm.videoController::setBiometricEnabled,
+            onOpenHiddenVault = { navController.navigate(HiddenVideosRoute) },
+            onExportBackupJson = libraryVm::exportFullAppBackupJson,
+            onImportBackupJson = libraryVm::importFullAppBackupJson,
           )
         }
 
@@ -673,6 +706,10 @@ fun SonvaApp(
               scope.launch { libraryVm.prefs.removeBackgroundImage() }
             },
             onBack = { navController.popBackStack() },
+            themeMode = themeMode,
+            onActivateColorfulMode = {
+              scope.launch { libraryVm.prefs.setThemeMode(SonvaThemeMode.COLORFUL) }
+            },
           )
         }
 

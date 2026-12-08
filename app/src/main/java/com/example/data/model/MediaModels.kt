@@ -319,6 +319,9 @@ data class PlaybackSnapshot(
   val isFavorite: Boolean = false,
   val favoriteIds: Set<String> = emptySet(),
   val queue: List<AudioTrack> = emptyList(),
+  val playbackSpeed: Float = 1.0f,
+  val sleepTimerRemainingMs: Long = 0L,
+  val sleepTimerEndOfTrack: Boolean = false,
 ) {
   val currentTrackId: String?
     get() = currentTrack?.id?.takeIf { it.isNotBlank() }
@@ -561,3 +564,21 @@ data class LibraryPreparationState(
   val videoCount: Int = 0,
   val lyricsCount: Int = 0,
 )
+
+@Immutable
+data class PlaybackBehaviorSettings(
+  val pauseOnHeadsetDisconnect: Boolean = true,
+  val rememberPlaybackPosition: Boolean = true,
+  val defaultVideoResizeMode: Int = 0, // 0 = FIT, 1 = FILL, 2 = ZOOM
+  val videoAutoRotateFullscreen: Boolean = false,
+)
+
+@Immutable
+data class CacheStorageStats(
+  val totalBytes: Long = 0L,
+  val albumArtBytes: Long = 0L,
+  val videoThumbBytes: Long = 0L,
+  val trimTempBytes: Long = 0L,
+  val waveformEntryCount: Int = 0,
+)
+

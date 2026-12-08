@@ -58,10 +58,14 @@ object AudioTrimmer {
     scope: CoroutineScope,
     onProgressMs: (Long) -> Unit,
     onCompleted: () -> Unit,
+    loop: Boolean = false,
+    fadeInMs: Long = 0L,
+    fadeOutMs: Long = 0L,
   ) {
     stopPreview()
     val safeStart = startMs.coerceAtLeast(0L)
     val safeEnd = max(safeStart + 400L, endMs)
+    val clipDur = (safeEnd - safeStart).coerceAtLeast(400L)
     val player = MediaPlayer()
     runCatching {
       val path = track.path
@@ -79,11 +83,33 @@ object AudioTrimmer {
           val pos = runCatching {
             if (player.isPlaying) player.currentPosition.toLong() else -1L
           }.getOrDefault(-1L)
-          if (pos < 0L || pos >= safeEnd) {
+          if (pos < 0L) {
             stopPreview()
             onCompleted()
             break
           }
+          if (pos >= safeEnd) {
+            if (loop) {
+              runCatching { player.seekTo(safeStart.toInt()) }
+              onProgressMs(safeStart)
+              delay(50L)
+              continue
+            } else {
+              stopPreview()
+              onCompleted()
+              break
+            }
+          }
+          val relMs = (pos - safeStart).coerceIn(0L, clipDur)
+          val remMs = (safeEnd - pos).coerceIn(0L, clipDur)
+          val inGain = if (fadeInMs > 0L && relMs < fadeInMs) {
+            (relMs.toFloat() / fadeInMs.toFloat()).coerceIn(0f, 1f)
+          } else 1f
+          val outGain = if (fadeOutMs > 0L && remMs < fadeOutMs) {
+            (remMs.toFloat() / fadeOutMs.toFloat()).coerceIn(0f, 1f)
+          } else 1f
+          val gain = (inGain * outGain).coerceIn(0.02f, 1f)
+          runCatching { player.setVolume(gain, gain) }
           onProgressMs(pos)
           delay(50L)
         }
@@ -114,6 +140,8 @@ object AudioTrimmer {
     endMs: Long,
     clipTitle: String,
     mode: AudioTrimActionMode,
+    fadeInMs: Long = 0L,
+    fadeOutMs: Long = 0L,
   ): AudioTrimResult = withContext(Dispatchers.IO) {
     val safeStart = startMs.coerceAtLeast(0L)
     val safeEnd = endMs.coerceAtLeast(safeStart + 500L)
@@ -126,7 +154,7 @@ object AudioTrimmer {
     val tempDir = File(context.cacheDir, "sonva_trim_tmp").apply { mkdirs() }
     val tempOut = File(tempDir, "${sanitizedTitle}_${System.currentTimeMillis()}.m4a")
 
-    val trimmedOk = trimToM4a(context, track, safeStart, safeEnd, tempOut)
+    val trimmedOk = trimToM4a(context, track, safeStart, safeEnd, tempOut, fadeInMs, fadeOutMs)
     if (!trimmedOk || !tempOut.exists() || tempOut.length() == 0L) {
       tempOut.delete()
       return@withContext AudioTrimResult.Error("Failed to encode trimmed audio clip.")
@@ -187,14 +215,16 @@ object AudioTrimmer {
     startMs: Long,
     endMs: Long,
     destFile: File,
+    fadeInMs: Long = 0L,
+    fadeOutMs: Long = 0L,
   ): Boolean {
-    // First attempt fast lossless muxing if source stream is AAC/MP4-compatible.
-    if (tryDirectMuxTrim(context, track, startMs, endMs, destFile)) {
+    // Attempt fast lossless muxing if source stream is AAC/MP4-compatible and no PCM fade DSP is requested.
+    if (fadeInMs <= 0L && fadeOutMs <= 0L && tryDirectMuxTrim(context, track, startMs, endMs, destFile)) {
       return true
     }
     destFile.delete()
-    // Fallback for MP3/WAV/OGG/FLAC: decode PCM -> encode AAC -> write M4A container.
-    return transcodeTrimToAacM4a(context, track, startMs, endMs, destFile)
+    // Decode PCM -> apply optional fade envelope -> encode AAC -> write M4A container.
+    return transcodeTrimToAacM4a(context, track, startMs, endMs, destFile, fadeInMs, fadeOutMs)
   }
 
   private fun tryDirectMuxTrim(
@@ -265,6 +295,8 @@ object AudioTrimmer {
     startMs: Long,
     endMs: Long,
     destFile: File,
+    fadeInMs: Long = 0L,
+    fadeOutMs: Long = 0L,
   ): Boolean {
     val extractor = MediaExtractor()
     var decoder: MediaCodec? = null
@@ -355,22 +387,59 @@ object AudioTrimmer {
             if (decodedBuf != null && decInfo.size > 0 && decInfo.presentationTimeUs >= startUs) {
               decodedBuf.position(decInfo.offset)
               decodedBuf.limit(decInfo.offset + decInfo.size)
-              var remaining = decodedBuf.remaining()
-              while (remaining > 0) {
-                val encInIdx = encoder.dequeueInputBuffer(10_000L)
-                if (encInIdx >= 0) {
-                  val encInBuf = encoder.getInputBuffer(encInIdx)!!
-                  encInBuf.clear()
-                  val toCopy = minOf(remaining, encInBuf.capacity())
-                  val slice = decodedBuf.slice()
-                  slice.limit(toCopy)
-                  encInBuf.put(slice)
-                  decodedBuf.position(decodedBuf.position() + toCopy)
-                  remaining -= toCopy
+              val hasFade = fadeInMs > 0L || fadeOutMs > 0L
+              if (hasFade) {
+                val pcmCopy = ByteArray(decodedBuf.remaining())
+                decodedBuf.get(pcmCopy)
+                val bytesPerFrame = channels * 2
+                val priorFrames = totalPcmSamplesEncoded / bytesPerFrame.coerceAtLeast(1)
+                val totalClipFrames = (((endMs - startMs).coerceAtLeast(500L) * sampleRate) / 1000L).coerceAtLeast(1L)
+                applyPcm16Fade(
+                  pcm = pcmCopy,
+                  channels = channels,
+                  sampleRate = sampleRate,
+                  priorFrames = priorFrames,
+                  totalClipFrames = totalClipFrames,
+                  fadeInMs = fadeInMs,
+                  fadeOutMs = fadeOutMs,
+                )
+                val fadedBuf = ByteBuffer.wrap(pcmCopy)
+                var remaining = fadedBuf.remaining()
+                while (remaining > 0) {
+                  val encInIdx = encoder.dequeueInputBuffer(10_000L)
+                  if (encInIdx >= 0) {
+                    val encInBuf = encoder.getInputBuffer(encInIdx)!!
+                    encInBuf.clear()
+                    val toCopy = minOf(remaining, encInBuf.capacity())
+                    val slice = fadedBuf.slice()
+                    slice.limit(toCopy)
+                    encInBuf.put(slice)
+                    fadedBuf.position(fadedBuf.position() + toCopy)
+                    remaining -= toCopy
 
-                  val ptsUs = (totalPcmSamplesEncoded * 1_000_000L) / (sampleRate * channels * 2L)
-                  totalPcmSamplesEncoded += toCopy
-                  encoder.queueInputBuffer(encInIdx, 0, toCopy, ptsUs, 0)
+                    val ptsUs = (totalPcmSamplesEncoded * 1_000_000L) / (sampleRate * channels * 2L)
+                    totalPcmSamplesEncoded += toCopy
+                    encoder.queueInputBuffer(encInIdx, 0, toCopy, ptsUs, 0)
+                  }
+                }
+              } else {
+                var remaining = decodedBuf.remaining()
+                while (remaining > 0) {
+                  val encInIdx = encoder.dequeueInputBuffer(10_000L)
+                  if (encInIdx >= 0) {
+                    val encInBuf = encoder.getInputBuffer(encInIdx)!!
+                    encInBuf.clear()
+                    val toCopy = minOf(remaining, encInBuf.capacity())
+                    val slice = decodedBuf.slice()
+                    slice.limit(toCopy)
+                    encInBuf.put(slice)
+                    decodedBuf.position(decodedBuf.position() + toCopy)
+                    remaining -= toCopy
+
+                    val ptsUs = (totalPcmSamplesEncoded * 1_000_000L) / (sampleRate * channels * 2L)
+                    totalPcmSamplesEncoded += toCopy
+                    encoder.queueInputBuffer(encInIdx, 0, toCopy, ptsUs, 0)
+                  }
                 }
               }
             }
@@ -421,6 +490,47 @@ object AudioTrimmer {
       runCatching { decoder?.release() }
       runCatching { muxer?.release() }
       runCatching { extractor.release() }
+    }
+  }
+
+  internal fun applyPcm16Fade(
+    pcm: ByteArray,
+    channels: Int,
+    sampleRate: Int,
+    priorFrames: Long,
+    totalClipFrames: Long,
+    fadeInMs: Long,
+    fadeOutMs: Long,
+  ) {
+    val ch = channels.coerceAtLeast(1)
+    val sr = sampleRate.coerceAtLeast(8000)
+    val bytesPerFrame = ch * 2
+    val frameCount = pcm.size / bytesPerFrame
+    val fadeInFrames = ((fadeInMs.coerceAtLeast(0L) * sr) / 1000L).coerceAtMost(totalClipFrames / 2L)
+    val fadeOutFrames = ((fadeOutMs.coerceAtLeast(0L) * sr) / 1000L).coerceAtMost(totalClipFrames / 2L)
+
+    for (f in 0 until frameCount) {
+      val globalFrame = priorFrames + f
+      var gain = 1f
+      if (fadeInFrames > 0L && globalFrame < fadeInFrames) {
+        gain *= (globalFrame.toFloat() / fadeInFrames.toFloat()).coerceIn(0f, 1f)
+      }
+      val remFrames = (totalClipFrames - 1L - globalFrame).coerceAtLeast(0L)
+      if (fadeOutFrames > 0L && remFrames < fadeOutFrames) {
+        gain *= (remFrames.toFloat() / fadeOutFrames.toFloat()).coerceIn(0f, 1f)
+      }
+      if (gain < 0.9999f) {
+        val base = f * bytesPerFrame
+        for (c in 0 until ch) {
+          val idx = base + c * 2
+          val lo = pcm[idx].toInt() and 0xFF
+          val hi = pcm[idx + 1].toInt()
+          val sample = ((hi shl 8) or lo).toShort().toInt()
+          val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+          pcm[idx] = (scaled and 0xFF).toByte()
+          pcm[idx + 1] = ((scaled shr 8) and 0xFF).toByte()
+        }
+      }
     }
   }
 

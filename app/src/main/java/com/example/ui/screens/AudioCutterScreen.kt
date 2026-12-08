@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,23 +14,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TrendingDown
+import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,8 +58,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +74,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -75,17 +91,78 @@ import com.example.data.media.AudioTrimResult
 import com.example.data.media.AudioTrimmer
 import com.example.data.media.WaveformExtractor
 import com.example.data.model.AudioTrack
+import com.example.data.model.SonvaThemeMode
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.GlassCard
-import com.example.ui.components.formatDurationMs
+import com.example.ui.components.formatDurationTenthsMs
 import com.example.ui.i18n.LocalSonvaStrings
 import com.example.ui.theme.LocalSonvaGlass
+import com.example.ui.theme.SonvaGlassTokens
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+@Immutable
+private data class CutterPalette(
+  val cardFill: Color,
+  val controlFill: Color,
+  val cardBorder: Color,
+  val waveformBg: Color,
+  val waveformInactiveBar: Color,
+  val bubbleBg: Color,
+  val bubbleText: Color,
+  val sheetBg: Color,
+  val playheadColor: Color,
+  val primaryText: Color,
+  val secondaryText: Color,
+)
+
+private fun resolveCutterPalette(glass: SonvaGlassTokens): CutterPalette = when (glass.themeMode) {
+  SonvaThemeMode.LIGHT -> CutterPalette(
+    cardFill = Color(0xFFFFFFFF).copy(alpha = 0.88f),
+    controlFill = Color(0xFFFFFFFF).copy(alpha = 0.94f),
+    cardBorder = Color(0xFF0F172A).copy(alpha = 0.11f),
+    waveformBg = Color(0xFFE7ECF5),
+    waveformInactiveBar = Color(0xFF0F172A).copy(alpha = 0.22f),
+    bubbleBg = Color(0xFF0F172A).copy(alpha = 0.88f),
+    bubbleText = Color.White,
+    sheetBg = Color(0xFFFDFEFF),
+    playheadColor = Color(0xFF0F172A),
+    primaryText = Color(0xFF0F172A),
+    secondaryText = Color(0xFF475569),
+  )
+
+  SonvaThemeMode.DARK -> CutterPalette(
+    cardFill = Color(0xFF0B0B0D),
+    controlFill = Color(0xFF151518),
+    cardBorder = Color.White.copy(alpha = 0.12f),
+    waveformBg = Color(0xFF111216),
+    waveformInactiveBar = Color.White.copy(alpha = 0.22f),
+    bubbleBg = Color.Black.copy(alpha = 0.86f),
+    bubbleText = Color.White,
+    sheetBg = Color(0xFF0B0B0D),
+    playheadColor = Color.White,
+    primaryText = Color(0xFFF6F8FC),
+    secondaryText = Color(0xFFB5C0D2),
+  )
+
+  SonvaThemeMode.COLORFUL -> CutterPalette(
+    cardFill = Color(0xFF101725).copy(alpha = 0.56f),
+    controlFill = Color(0xFF131D30).copy(alpha = 0.68f),
+    cardBorder = Color.White.copy(alpha = 0.22f),
+    waveformBg = Color(0xFF0C1422).copy(alpha = 0.70f),
+    waveformInactiveBar = Color.White.copy(alpha = 0.26f),
+    bubbleBg = Color(0xFF0A101B).copy(alpha = 0.86f),
+    bubbleText = Color.White,
+    sheetBg = Color(0xFF141B29),
+    playheadColor = Color.White,
+    primaryText = Color.White,
+    secondaryText = Color(0xFFDDE5F4),
+  )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,23 +173,35 @@ fun AudioCutterScreen(
   val context = LocalContext.current
   val strings = LocalSonvaStrings.current
   val glass = LocalSonvaGlass.current
+  val palette = remember(glass) { resolveCutterPalette(glass) }
   val accent = MaterialTheme.colorScheme.primary
+  val onAccent = MaterialTheme.colorScheme.onPrimary
   val scope = rememberCoroutineScope()
   val prefs = remember { UserPreferencesRepository.getInstance(context) }
 
   if (track == null) {
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .statusBarsPadding()
+        .testTag("cutter_screen_root_${glass.themeMode.wireName}"),
+    ) {
       Row(
         modifier = Modifier.fillMaxWidth().padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-          Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = stringResource(R.string.cd_back), tint = glass.textPrimary)
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("appbar_back_button")) {
+          Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+            contentDescription = stringResource(R.string.cd_back),
+            tint = palette.primaryText,
+            modifier = Modifier.size(28.dp),
+          )
         }
-        Text(strings.cutterTitle, style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+        Text(strings.cutterTitle, style = MaterialTheme.typography.titleLarge, color = palette.primaryText)
       }
       Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(strings.noTracksFound, color = glass.textPrimary)
+        Text(strings.noTracksFound, color = palette.primaryText)
       }
     }
     return
@@ -127,11 +216,30 @@ fun AudioCutterScreen(
   var previewing by remember { mutableStateOf(false) }
   var previewCursorMs by remember { mutableLongStateOf(0L) }
 
+  var loopEnabled by remember(track.id) { mutableStateOf(false) }
+  var fadeInEnabled by remember(track.id) { mutableStateOf(false) }
+  var fadeOutEnabled by remember(track.id) { mutableStateOf(false) }
+  var zoomFactor by remember(track.id) { mutableIntStateOf(1) }
+
   var clipTitle by remember(track.id) { mutableStateOf("${track.displayTitle} (Clip)") }
   var isSaving by remember { mutableStateOf(false) }
   var statusMessage by remember { mutableStateOf<String?>(null) }
   var showWriteSettingsDialog by remember { mutableStateOf(false) }
   var showExportSheet by remember { mutableStateOf(false) }
+
+  val fadeInMs = if (fadeInEnabled) 1500L else 0L
+  val fadeOutMs = if (fadeOutEnabled) 2000L else 0L
+
+  // Compute zoomed window bounds centered around current selection midpoint
+  val windowSpanMs = (totalMs / zoomFactor.coerceAtLeast(1)).coerceAtLeast(min(totalMs, 2000L))
+  val selectionMidMs = (startMs + endMs) / 2L
+  val windowStartMs = if (zoomFactor <= 1 || windowSpanMs >= totalMs) {
+    0L
+  } else {
+    (selectionMidMs - windowSpanMs / 2L).coerceIn(0L, totalMs - windowSpanMs)
+  }
+  val windowEndMs = (windowStartMs + windowSpanMs).coerceAtMost(totalMs)
+  val visibleSpanMs = (windowEndMs - windowStartMs).coerceAtLeast(1L)
 
   LaunchedEffect(track.id) {
     loadingWaveform = true
@@ -161,18 +269,23 @@ fun AudioCutterScreen(
   if (showWriteSettingsDialog) {
     AlertDialog(
       onDismissRequest = { showWriteSettingsDialog = false },
-      title = { Text(strings.audioCutter) },
+      containerColor = palette.sheetBg,
+      titleContentColor = palette.primaryText,
+      textContentColor = palette.secondaryText,
+      title = { Text(strings.audioCutter, fontWeight = FontWeight.Bold) },
       text = { Text(strings.writeSettingsNeeded) },
       confirmButton = {
         TextButton(onClick = {
           showWriteSettingsDialog = false
           context.startActivity(AudioTrimmer.buildWriteSettingsIntent(context))
         }) {
-          Text(strings.openSettings)
+          Text(strings.openSettings, color = accent, fontWeight = FontWeight.Bold)
         }
       },
       dismissButton = {
-        TextButton(onClick = { showWriteSettingsDialog = false }) { Text(strings.cancel) }
+        TextButton(onClick = { showWriteSettingsDialog = false }) {
+          Text(strings.cancel, color = palette.primaryText)
+        }
       },
     )
   }
@@ -191,6 +304,8 @@ fun AudioCutterScreen(
         endMs = endMs,
         clipTitle = clipTitle,
         mode = mode,
+        fadeInMs = fadeInMs,
+        fadeOutMs = fadeOutMs,
       )
       isSaving = false
       when (result) {
@@ -215,13 +330,15 @@ fun AudioCutterScreen(
   if (showExportSheet) {
     ModalBottomSheet(
       onDismissRequest = { if (!isSaving) showExportSheet = false },
-      containerColor = if (glass.isLight) Color(0xFFFDFEFF) else Color(0xFF141822),
-      contentColor = glass.textPrimary,
+      containerColor = palette.sheetBg,
+      contentColor = palette.primaryText,
       shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .imePadding()
+          .verticalScroll(rememberScrollState())
           .padding(horizontal = 20.dp)
           .padding(bottom = 26.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -230,7 +347,7 @@ fun AudioCutterScreen(
           text = strings.saveClip,
           style = MaterialTheme.typography.titleLarge,
           fontWeight = FontWeight.Bold,
-          color = glass.textPrimary,
+          color = palette.primaryText,
         )
 
         OutlinedTextField(
@@ -239,12 +356,12 @@ fun AudioCutterScreen(
           singleLine = true,
           label = { Text(strings.saveClip) },
           colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = glass.cardFill,
-            unfocusedContainerColor = glass.cardFill,
-            focusedTextColor = glass.textPrimary,
-            unfocusedTextColor = glass.textPrimary,
+            focusedContainerColor = palette.controlFill,
+            unfocusedContainerColor = palette.controlFill,
+            focusedTextColor = palette.primaryText,
+            unfocusedTextColor = palette.primaryText,
             focusedBorderColor = accent,
-            unfocusedBorderColor = glass.cardBorder,
+            unfocusedBorderColor = palette.cardBorder,
           ),
           modifier = Modifier.fillMaxWidth().testTag("cutter_clip_title_input"),
         )
@@ -259,6 +376,7 @@ fun AudioCutterScreen(
           icon = Icons.Rounded.Save,
           label = strings.saveClip,
           enabled = !isSaving,
+          palette = palette,
           testTag = "cutter_save_btn",
           onClick = { triggerTrim(AudioTrimActionMode.SAVE) },
         )
@@ -266,6 +384,7 @@ fun AudioCutterScreen(
           icon = Icons.Rounded.PhoneAndroid,
           label = strings.setAsRingtone,
           enabled = !isSaving,
+          palette = palette,
           testTag = "cutter_ringtone_btn",
           onClick = { triggerTrim(AudioTrimActionMode.RINGTONE) },
         )
@@ -273,6 +392,7 @@ fun AudioCutterScreen(
           icon = Icons.Rounded.NotificationsActive,
           label = strings.setAsNotification,
           enabled = !isSaving,
+          palette = palette,
           testTag = "cutter_notification_btn",
           onClick = { triggerTrim(AudioTrimActionMode.NOTIFICATION) },
         )
@@ -280,6 +400,7 @@ fun AudioCutterScreen(
           icon = Icons.Rounded.Alarm,
           label = strings.setAsAlarm,
           enabled = !isSaving,
+          palette = palette,
           testTag = "cutter_alarm_btn",
           onClick = { triggerTrim(AudioTrimActionMode.ALARM) },
         )
@@ -290,13 +411,13 @@ fun AudioCutterScreen(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .background(if (glass.isLight) Color(0xFFF3F5FA) else Color(0xFF101116))
       .statusBarsPadding()
       .navigationBarsPadding()
-      .padding(horizontal = 16.dp, vertical = 10.dp),
+      .padding(horizontal = 16.dp, vertical = 10.dp)
+      .testTag("cutter_screen_root_${glass.themeMode.wireName}"),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    // Header matching Screenshot 6
+    // Unified Header
     Box(modifier = Modifier.fillMaxWidth()) {
       IconButton(
         onClick = onBack,
@@ -306,49 +427,78 @@ fun AudioCutterScreen(
           .testTag("appbar_back_button"),
       ) {
         Icon(
-          Icons.Rounded.KeyboardArrowDown,
+          Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
           contentDescription = stringResource(R.string.cd_back),
-          tint = glass.textPrimary,
-          modifier = Modifier.size(30.dp),
+          tint = palette.primaryText,
+          modifier = Modifier.size(28.dp),
         )
       }
       Text(
         text = strings.cutterTitle,
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.Bold,
-        color = glass.textPrimary,
+        color = palette.primaryText,
         modifier = Modifier.align(Alignment.Center),
       )
+      Surface(
+        shape = RoundedCornerShape(50),
+        color = palette.controlFill,
+        border = BorderStroke(1.dp, if (zoomFactor > 1) accent else palette.cardBorder),
+        onClick = { zoomFactor = when (zoomFactor) { 1 -> 2; 2 -> 4; else -> 1 } },
+        modifier = Modifier
+          .align(Alignment.CenterEnd)
+          .testTag("cutter_zoom_btn"),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.ZoomIn,
+            contentDescription = strings.cutterZoomLabel,
+            tint = if (zoomFactor > 1) accent else palette.primaryText,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(Modifier.width(4.dp))
+          Text(
+            text = "${zoomFactor}x",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (zoomFactor > 1) accent else palette.primaryText,
+          )
+        }
+      }
     }
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(8.dp))
 
     Text(
       text = track.displayTitle,
       style = MaterialTheme.typography.titleMedium,
       fontWeight = FontWeight.Bold,
-      color = glass.textPrimary,
+      color = palette.primaryText,
       textAlign = TextAlign.Center,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
-    Spacer(Modifier.height(4.dp))
+    Spacer(Modifier.height(2.dp))
     Text(
       text = track.displayArtist,
       style = MaterialTheme.typography.bodyMedium,
-      color = glass.textSecondary,
+      color = accent,
+      fontWeight = FontWeight.SemiBold,
       textAlign = TextAlign.Center,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
 
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(12.dp))
 
-    // Center Glass Card Art Display
+    // Center 3-Mode Glass Artwork Card
     Surface(
       shape = RoundedCornerShape(22.dp),
-      color = if (glass.isLight) Color.White.copy(alpha = 0.72f) else Color(0xFF28292E),
-      border = BorderStroke(1.dp, glass.cardBorder),
+      color = palette.cardFill,
+      border = BorderStroke(1.dp, palette.cardBorder),
       modifier = Modifier
         .fillMaxWidth()
         .weight(1f),
@@ -357,8 +507,15 @@ fun AudioCutterScreen(
         if (track.albumArtUri.isNotBlank()) {
           AlbumArtImage(
             artUri = track.albumArtUri,
-            size = 220.dp,
+            size = 196.dp,
             cornerRadius = 20.dp,
+          )
+        } else {
+          Icon(
+            imageVector = Icons.Rounded.GraphicEq,
+            contentDescription = null,
+            tint = accent.copy(alpha = 0.75f),
+            modifier = Modifier.size(72.dp),
           )
         }
       }
@@ -366,17 +523,17 @@ fun AudioCutterScreen(
 
     if (!statusMessage.isNullOrBlank()) {
       Spacer(Modifier.height(8.dp))
-      GlassCard(fillColor = accent.copy(alpha = 0.22f), borderColor = accent, modifier = Modifier.fillMaxWidth()) {
+      GlassCard(fillColor = accent.copy(alpha = 0.18f), borderColor = accent, modifier = Modifier.fillMaxWidth()) {
         Text(
           text = statusMessage.orEmpty(),
-          color = glass.textPrimary,
+          color = palette.primaryText,
           style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
       }
     }
 
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(10.dp))
 
     // Selection Timestamp Summary Row
     Row(
@@ -385,61 +542,55 @@ fun AudioCutterScreen(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = "${strings.selectedDurationLabel} ${formatDurationMs(endMs - startMs)}",
-        style = MaterialTheme.typography.bodySmall,
-        color = glass.textSecondary,
+        text = "${strings.selectedDurationLabel} ${formatDurationTenthsMs(endMs - startMs)}",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        color = accent,
+        modifier = Modifier.testTag("cutter_selected_duration"),
       )
-      Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-          text = formatDurationMs(startMs),
-          style = MaterialTheme.typography.bodySmall,
-          color = glass.textSecondary,
-        )
-        Text(
-          text = formatDurationMs(endMs),
-          style = MaterialTheme.typography.bodySmall,
-          color = glass.textSecondary,
-        )
-      }
+      Text(
+        text = "${formatDurationTenthsMs(startMs)} - ${formatDurationTenthsMs(endMs)}",
+        style = MaterialTheme.typography.labelMedium,
+        color = palette.secondaryText,
+      )
     }
 
-    Spacer(Modifier.height(8.dp))
+    Spacer(Modifier.height(6.dp))
 
-    // Warm Orange-Tinted PCM Waveform Strip with draggable handles & floating bubble (Screenshot 6)
-    val stripOrange = Color(0xFFFF8C1A)
+    // Accent-Harmonized PCM Waveform Strip with Zoom & Dual Handle Bubbles
     BoxWithConstraints(
       modifier = Modifier
         .fillMaxWidth()
-        .height(94.dp)
-        .clip(RoundedCornerShape(14.dp))
-        .background(Color(0xFF8C4914).copy(alpha = 0.56f))
+        .height(98.dp)
+        .clip(RoundedCornerShape(16.dp))
+        .background(palette.waveformBg)
         .testTag("cutter_range_slider"),
     ) {
       val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-      val startFrac = (startMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-      val endFrac = (endMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-      val cursorFrac = (previewCursorMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+      val startFrac = ((startMs - windowStartMs).toFloat() / visibleSpanMs.toFloat()).coerceIn(0f, 1f)
+      val endFrac = ((endMs - windowStartMs).toFloat() / visibleSpanMs.toFloat()).coerceIn(0f, 1f)
+      val cursorFrac = ((previewCursorMs - windowStartMs).toFloat() / visibleSpanMs.toFloat()).coerceIn(0f, 1f)
 
       if (loadingWaveform) {
-        CircularProgressIndicator(color = stripOrange, modifier = Modifier.align(Alignment.Center))
+        CircularProgressIndicator(color = accent, modifier = Modifier.align(Alignment.Center))
       } else {
         var draggingStart by remember { mutableStateOf(true) }
 
         Canvas(
           modifier = Modifier
             .fillMaxSize()
-            .pointerInput(totalMs) {
+            .pointerInput(totalMs, windowStartMs, visibleSpanMs) {
               detectDragGestures(
                 onDragStart = { down ->
                   val frac = (down.x / size.width.toFloat()).coerceIn(0f, 1f)
-                  val curStartFrac = startMs.toFloat() / totalMs.toFloat()
-                  val curEndFrac = endMs.toFloat() / totalMs.toFloat()
+                  val curStartFrac = (startMs - windowStartMs).toFloat() / visibleSpanMs.toFloat()
+                  val curEndFrac = (endMs - windowStartMs).toFloat() / visibleSpanMs.toFloat()
                   draggingStart = abs(frac - curStartFrac) <= abs(frac - curEndFrac)
                 },
                 onDrag = { change, _ ->
                   change.consume()
                   val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                  val ms = (frac * totalMs).toLong()
+                  val ms = (windowStartMs + (frac * visibleSpanMs)).toLong()
                   if (draggingStart) {
                     startMs = min(ms, endMs - 1000L).coerceAtLeast(0L)
                   } else {
@@ -450,17 +601,22 @@ fun AudioCutterScreen(
             },
         ) {
           val count = peaks.size.coerceAtLeast(1)
+          val startPeakIdx = ((windowStartMs.toFloat() / totalMs.toFloat()) * count).toInt().coerceIn(0, count - 1)
+          val endPeakIdx = ((windowEndMs.toFloat() / totalMs.toFloat()) * count).toInt().coerceIn(startPeakIdx + 1, count)
+          val visibleCount = (endPeakIdx - startPeakIdx).coerceAtLeast(1)
           val gap = 2.2f
-          val barW = ((size.width - (count - 1) * gap) / count).coerceAtLeast(1.5f)
-          for (i in 0 until count) {
-            val frac = i.toFloat() / count.toFloat()
-            val inside = frac in startFrac..endFrac
-            val amp = peaks[i].coerceIn(0.12f, 1f)
-            val barH = size.height * 0.86f * amp
-            val x = i * (barW + gap)
+          val barW = ((size.width - (visibleCount - 1) * gap) / visibleCount).coerceAtLeast(1.8f)
+
+          for (idx in 0 until visibleCount) {
+            val peakIdx = (startPeakIdx + idx).coerceIn(0, count - 1)
+            val barTimeMs = (peakIdx.toFloat() / count.toFloat()) * totalMs.toFloat()
+            val inside = barTimeMs >= startMs.toFloat() && barTimeMs <= endMs.toFloat()
+            val amp = peaks[peakIdx].coerceIn(0.14f, 1f)
+            val barH = size.height * 0.80f * amp
+            val x = idx * (barW + gap)
             val y = (size.height - barH) / 2f
             drawRoundRect(
-              color = if (inside) Color(0xFFFFB26B).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.25f),
+              color = if (inside) accent.copy(alpha = 0.88f) else palette.waveformInactiveBar,
               topLeft = Offset(x, y),
               size = Size(barW, barH),
               cornerRadius = CornerRadius(2f, 2f),
@@ -469,48 +625,200 @@ fun AudioCutterScreen(
 
           val sx = (startFrac * size.width).coerceIn(6f, size.width - 6f)
           val ex = (endFrac * size.width).coerceIn(6f, size.width - 6f)
-          drawLine(stripOrange, Offset(sx, 0f), Offset(sx, size.height), strokeWidth = 5f)
-          drawLine(stripOrange, Offset(ex, 0f), Offset(ex, size.height), strokeWidth = 5f)
-          drawCircle(stripOrange, radius = 12f, center = Offset(sx, size.height * 0.78f))
-          drawCircle(stripOrange, radius = 12f, center = Offset(ex, size.height * 0.78f))
+
+          // Shaded selection highlight & optional Fade-In/Out ramps
+          if (ex > sx) {
+            drawRect(
+              color = accent.copy(alpha = 0.10f),
+              topLeft = Offset(sx, 0f),
+              size = Size(ex - sx, size.height),
+            )
+            if (fadeInEnabled) {
+              val fadeW = ((fadeInMs.toFloat() / visibleSpanMs.toFloat()) * size.width).coerceIn(12f, ex - sx)
+              val path = Path().apply {
+                moveTo(sx, 0f)
+                lineTo(sx + fadeW, 0f)
+                lineTo(sx, size.height)
+                close()
+              }
+              drawPath(path, color = palette.waveformBg.copy(alpha = 0.62f))
+            }
+            if (fadeOutEnabled) {
+              val fadeW = ((fadeOutMs.toFloat() / visibleSpanMs.toFloat()) * size.width).coerceIn(12f, ex - sx)
+              val path = Path().apply {
+                moveTo(ex, 0f)
+                lineTo(ex - fadeW, 0f)
+                lineTo(ex, size.height)
+                close()
+              }
+              drawPath(path, color = palette.waveformBg.copy(alpha = 0.62f))
+            }
+          }
+
+          drawLine(accent, Offset(sx, 0f), Offset(sx, size.height), strokeWidth = 5f)
+          drawLine(accent, Offset(ex, 0f), Offset(ex, size.height), strokeWidth = 5f)
+          drawCircle(accent, radius = 12f, center = Offset(sx, size.height * 0.78f))
+          drawCircle(palette.bubbleText, radius = 4.5f, center = Offset(sx, size.height * 0.78f))
+          drawCircle(accent, radius = 12f, center = Offset(ex, size.height * 0.78f))
+          drawCircle(palette.bubbleText, radius = 4.5f, center = Offset(ex, size.height * 0.78f))
 
           if (previewing) {
             val cx = (cursorFrac * size.width).coerceIn(0f, size.width)
-            drawLine(Color.White, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 4f)
+            drawLine(palette.playheadColor, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 4f)
           }
         }
 
-        // Floating start time pill chip
-        val bubbleX = (startFrac * widthPx).roundToInt().coerceIn(8, (widthPx - 140).roundToInt().coerceAtLeast(8))
+        // Dual non-overlapping Start & End floating bubbles
+        val startBubbleX = (startFrac * widthPx).roundToInt().coerceIn(8, (widthPx - 250).roundToInt().coerceAtLeast(8))
+        val endBubbleX = (endFrac * widthPx - 110f).roundToInt()
+          .coerceIn(startBubbleX + 92, (widthPx - 118).roundToInt().coerceAtLeast(8))
+
         Surface(
           shape = RoundedCornerShape(10.dp),
-          color = Color.Black.copy(alpha = 0.65f),
-          modifier = Modifier
-            .offset { IntOffset(bubbleX, 8) },
+          color = palette.bubbleBg,
+          border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+          modifier = Modifier.offset { IntOffset(startBubbleX, 6) },
         ) {
           Text(
-            text = formatDurationMs(startMs),
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            text = formatDurationTenthsMs(startMs),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.bubbleText,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+          )
+        }
+
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = palette.bubbleBg,
+          border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+          modifier = Modifier.offset { IntOffset(endBubbleX, 6) },
+        ) {
+          Text(
+            text = formatDurationTenthsMs(endMs),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.bubbleText,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
           )
         }
       }
     }
 
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(10.dp))
 
-    // Bottom Side-by-Side Preview & Save Buttons (matching Screenshot 6)
+    // Fine-Tune Precision Start / End Stepper Cards (-0.5s / +0.5s)
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      PrecisionBoundaryStepper(
+        label = strings.cutterStartLabel,
+        valueText = formatDurationTenthsMs(startMs),
+        palette = palette,
+        accent = accent,
+        minusTag = "cutter_start_minus_btn",
+        plusTag = "cutter_start_plus_btn",
+        onMinus = { startMs = (startMs - 500L).coerceAtLeast(0L) },
+        onPlus = { startMs = (startMs + 500L).coerceAtMost(endMs - 1000L) },
+        modifier = Modifier.weight(1f),
+      )
+      PrecisionBoundaryStepper(
+        label = strings.cutterEndLabel,
+        valueText = formatDurationTenthsMs(endMs),
+        palette = palette,
+        accent = accent,
+        minusTag = "cutter_end_minus_btn",
+        plusTag = "cutter_end_plus_btn",
+        onMinus = { endMs = (endMs - 500L).coerceAtLeast(startMs + 1000L) },
+        onPlus = { endMs = (endMs + 500L).coerceAtMost(totalMs) },
+        modifier = Modifier.weight(1f),
+      )
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // Pro Audio Cutter Tools Strip: Loop | Fade In | Fade Out | 30s Preset | Reset
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(bottom = 8.dp),
+        .horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      CutterToolToggleChip(
+        icon = Icons.Rounded.Repeat,
+        label = strings.cutterLoopLabel,
+        active = loopEnabled,
+        palette = palette,
+        accent = accent,
+        testTag = "cutter_loop_btn",
+        onClick = { loopEnabled = !loopEnabled },
+      )
+      CutterToolToggleChip(
+        icon = Icons.Rounded.TrendingUp,
+        label = strings.cutterFadeInLabel,
+        active = fadeInEnabled,
+        palette = palette,
+        accent = accent,
+        testTag = "cutter_fade_in_btn",
+        onClick = { fadeInEnabled = !fadeInEnabled },
+      )
+      CutterToolToggleChip(
+        icon = Icons.Rounded.TrendingDown,
+        label = strings.cutterFadeOutLabel,
+        active = fadeOutEnabled,
+        palette = palette,
+        accent = accent,
+        testTag = "cutter_fade_out_btn",
+        onClick = { fadeOutEnabled = !fadeOutEnabled },
+      )
+      CutterToolToggleChip(
+        icon = Icons.Rounded.Timer,
+        label = strings.cutterPreset30s,
+        active = abs((endMs - startMs) - min(totalMs, 30_000L)) < 200L,
+        palette = palette,
+        accent = accent,
+        testTag = "cutter_preset_30s_btn",
+        onClick = {
+          val targetLen = min(totalMs, 30_000L)
+          if (startMs + targetLen <= totalMs) {
+            endMs = startMs + targetLen
+          } else {
+            endMs = totalMs
+            startMs = (totalMs - targetLen).coerceAtLeast(0L)
+          }
+        },
+      )
+      CutterToolToggleChip(
+        icon = Icons.Rounded.Refresh,
+        label = strings.cutterResetRange,
+        active = false,
+        palette = palette,
+        accent = accent,
+        testTag = "cutter_reset_btn",
+        onClick = {
+          startMs = 0L
+          endMs = totalMs
+          zoomFactor = 1
+          fadeInEnabled = false
+          fadeOutEnabled = false
+        },
+      )
+    }
+
+    Spacer(Modifier.height(14.dp))
+
+    // Bottom Side-by-Side Preview & Primary Save Action Buttons
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(bottom = 6.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (glass.isLight) Color.White else Color(0xFF1D1E24),
-        border = BorderStroke(1.dp, glass.cardBorder),
+        color = palette.controlFill,
+        border = BorderStroke(1.dp, if (previewing) accent else palette.cardBorder),
         onClick = {
           if (previewing) {
             AudioTrimmer.stopPreview()
@@ -526,6 +834,9 @@ fun AudioCutterScreen(
               scope = scope,
               onProgressMs = { previewCursorMs = it },
               onCompleted = { previewing = false },
+              loop = loopEnabled,
+              fadeInMs = fadeInMs,
+              fadeOutMs = fadeOutMs,
             )
           }
         },
@@ -542,13 +853,13 @@ fun AudioCutterScreen(
             modifier = Modifier
               .size(24.dp)
               .clip(CircleShape)
-              .background(glass.textPrimary),
+              .background(if (previewing) accent else palette.primaryText),
             contentAlignment = Alignment.Center,
           ) {
             Icon(
               imageVector = if (previewing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
               contentDescription = null,
-              tint = if (glass.isLight) Color.White else Color.Black,
+              tint = if (previewing) onAccent else if (glass.isLight) Color.White else Color.Black,
               modifier = Modifier.size(16.dp),
             )
           }
@@ -557,15 +868,15 @@ fun AudioCutterScreen(
             text = if (previewing) strings.stopPreview else strings.previewShort,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = glass.textPrimary,
+            color = palette.primaryText,
           )
         }
       }
 
       Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (glass.isLight) Color.White else Color(0xFF1D1E24),
-        border = BorderStroke(1.dp, glass.cardBorder),
+        color = accent,
+        border = BorderStroke(1.dp, accent),
         onClick = { showExportSheet = true },
         modifier = Modifier
           .weight(1f)
@@ -579,7 +890,7 @@ fun AudioCutterScreen(
           Icon(
             imageVector = Icons.Rounded.Download,
             contentDescription = null,
-            tint = glass.textPrimary,
+            tint = onAccent,
             modifier = Modifier.size(22.dp),
           )
           Spacer(Modifier.width(10.dp))
@@ -587,10 +898,116 @@ fun AudioCutterScreen(
             text = strings.saveShort,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = glass.textPrimary,
+            color = onAccent,
           )
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun PrecisionBoundaryStepper(
+  label: String,
+  valueText: String,
+  palette: CutterPalette,
+  accent: Color,
+  minusTag: String,
+  plusTag: String,
+  onMinus: () -> Unit,
+  onPlus: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = palette.cardFill,
+    border = BorderStroke(1.dp, palette.cardBorder),
+    modifier = modifier,
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 6.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      IconButton(
+        onClick = onMinus,
+        modifier = Modifier.size(40.dp).testTag(minusTag),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Remove,
+          contentDescription = "-0.5s",
+          tint = palette.primaryText,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelSmall,
+          color = palette.secondaryText,
+        )
+        Text(
+          text = valueText,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+          color = accent,
+        )
+      }
+
+      IconButton(
+        onClick = onPlus,
+        modifier = Modifier.size(40.dp).testTag(plusTag),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Add,
+          contentDescription = "+0.5s",
+          tint = palette.primaryText,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun CutterToolToggleChip(
+  icon: ImageVector,
+  label: String,
+  active: Boolean,
+  palette: CutterPalette,
+  accent: Color,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  Surface(
+    shape = RoundedCornerShape(50),
+    color = if (active) accent.copy(alpha = 0.16f) else palette.controlFill,
+    border = BorderStroke(1.dp, if (active) accent else palette.cardBorder),
+    onClick = onClick,
+    modifier = Modifier
+      .height(38.dp)
+      .testTag(testTag),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.padding(horizontal = 12.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = if (active) accent else palette.secondaryText,
+        modifier = Modifier.size(16.dp),
+      )
+      Spacer(Modifier.width(6.dp))
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+        color = if (active) accent else palette.primaryText,
+      )
     }
   }
 }
@@ -600,15 +1017,16 @@ private fun CutterExportButton(
   icon: ImageVector,
   label: String,
   enabled: Boolean,
+  palette: CutterPalette,
   testTag: String,
   onClick: () -> Unit,
 ) {
-  val glass = LocalSonvaGlass.current
   val accent = MaterialTheme.colorScheme.primary
   OutlinedButton(
     onClick = onClick,
     enabled = enabled,
     shape = RoundedCornerShape(16.dp),
+    border = BorderStroke(1.dp, palette.cardBorder),
     modifier = Modifier
       .fillMaxWidth()
       .height(50.dp)
@@ -616,6 +1034,6 @@ private fun CutterExportButton(
   ) {
     Icon(icon, contentDescription = null, tint = accent)
     Spacer(Modifier.width(10.dp))
-    Text(label, color = glass.textPrimary, style = MaterialTheme.typography.titleSmall)
+    Text(label, color = palette.primaryText, style = MaterialTheme.typography.titleSmall)
   }
 }

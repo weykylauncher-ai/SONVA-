@@ -238,6 +238,158 @@ data class SonvaStrings(
   val bassModeWarm: String,
   val bassModePunchy: String,
   val bassMbcProtected: String,
+  val pro: SonvaProStrings,
+) {
+  val videoResizeFit: String get() = pro.videoResizeFit
+  val videoResizeFill: String get() = pro.videoResizeFill
+  val videoResizeZoom: String get() = pro.videoResizeZoom
+  val videoScreenLocked: String get() = pro.videoScreenLocked
+  val videoTapToUnlock: String get() = pro.videoTapToUnlock
+  val videoBrightnessLabel: String get() = pro.videoBrightnessLabel
+  val videoVolumeLabel: String get() = pro.videoVolumeLabel
+  val sleepTimerTitle: String get() = pro.sleepTimerTitle
+  val sleepTimerOff: String get() = pro.sleepTimerOff
+  val sleepTimerMinutesFmt: String get() = pro.sleepTimerMinutesFmt
+  val sleepTimerEndOfTrack: String get() = pro.sleepTimerEndOfTrack
+  val audioOptionsTitle: String get() = pro.audioOptionsTitle
+  val lyricsResumeSync: String get() = pro.lyricsResumeSync
+  val lyricsSyncOffsetTitle: String get() = pro.lyricsSyncOffsetTitle
+  val lyricsCopiedMsg: String get() = pro.lyricsCopiedMsg
+  val lyricsNotFoundOnlineMsg: String get() = pro.lyricsNotFoundOnlineMsg
+  val lyricsInsertTimestamp: String get() = pro.lyricsInsertTimestamp
+  val lyricsLineCountFmt: String get() = pro.lyricsLineCountFmt
+  val lyricsSyncedBadge: String get() = pro.lyricsSyncedBadge
+  val lyricsPlainBadge: String get() = pro.lyricsPlainBadge
+  val cutterLoopLabel: String get() = pro.cutterLoopLabel
+  val cutterFadeInLabel: String get() = pro.cutterFadeInLabel
+  val cutterFadeOutLabel: String get() = pro.cutterFadeOutLabel
+  val cutterResetRange: String get() = pro.cutterResetRange
+  val cutterStartLabel: String get() = pro.cutterStartLabel
+  val cutterEndLabel: String get() = pro.cutterEndLabel
+  val cutterZoomLabel: String get() = pro.cutterZoomLabel
+  val cutterPreset30s: String get() = pro.cutterPreset30s
+  val settingsSecAppearance: String get() = pro.settingsSecAppearance
+  val settingsSecLibraryStorage: String get() = pro.settingsSecLibraryStorage
+  val settingsSecPlaybackVideo: String get() = pro.settingsSecPlaybackVideo
+  val settingsSecPrivacyVault: String get() = pro.settingsSecPrivacyVault
+  val settingsSecSystemAbout: String get() = pro.settingsSecSystemAbout
+  val settingsAvatarChange: String get() = pro.settingsAvatarChange
+  val settingsAvatarRemove: String get() = pro.settingsAvatarRemove
+  val settingsAvatarTapHint: String get() = pro.settingsAvatarTapHint
+  val settingsEditNameAction: String get() = pro.settingsEditNameAction
+  val settingsBgColorfulNote: String get() = pro.settingsBgColorfulNote
+  val settingsRescanLibrary: String get() = pro.settingsRescanLibrary
+  val settingsLibraryCountsFmt: String get() = pro.settingsLibraryCountsFmt
+  val settingsRescanSuccess: String get() = pro.settingsRescanSuccess
+  val settingsShortFilterTitle: String get() = pro.settingsShortFilterTitle
+  val settingsShortFilterOff: String get() = pro.settingsShortFilterOff
+  val settingsShortFilterSecFmt: String get() = pro.settingsShortFilterSecFmt
+  val settingsCacheTitle: String get() = pro.settingsCacheTitle
+  val settingsCacheSizeFmt: String get() = pro.settingsCacheSizeFmt
+  val settingsClearCacheBtn: String get() = pro.settingsClearCacheBtn
+  val settingsCacheClearedMsg: String get() = pro.settingsCacheClearedMsg
+  val settingsEqShortcutTitle: String get() = pro.settingsEqShortcutTitle
+  val settingsEqShortcutSubtitle: String get() = pro.settingsEqShortcutSubtitle
+  val settingsPauseHeadsetTitle: String get() = pro.settingsPauseHeadsetTitle
+  val settingsPauseHeadsetSubtitle: String get() = pro.settingsPauseHeadsetSubtitle
+  val settingsRememberPosTitle: String get() = pro.settingsRememberPosTitle
+  val settingsRememberPosSubtitle: String get() = pro.settingsRememberPosSubtitle
+  val settingsVideoResizeTitle: String get() = pro.settingsVideoResizeTitle
+  val settingsVideoAutoRotateTitle: String get() = pro.settingsVideoAutoRotateTitle
+  val settingsVideoAutoRotateSubtitle: String get() = pro.settingsVideoAutoRotateSubtitle
+  val settingsVaultStatusConfigured: String get() = pro.settingsVaultStatusConfigured
+  val settingsVaultStatusUnset: String get() = pro.settingsVaultStatusUnset
+  val settingsVaultSetupPinBtn: String get() = pro.settingsVaultSetupPinBtn
+  val settingsVaultOpenBtn: String get() = pro.settingsVaultOpenBtn
+  val settingsBackupTitle: String get() = pro.settingsBackupTitle
+  val settingsBackupSubtitle: String get() = pro.settingsBackupSubtitle
+  val settingsExportBackupBtn: String get() = pro.settingsExportBackupBtn
+  val settingsImportBackupBtn: String get() = pro.settingsImportBackupBtn
+  val settingsBackupExportSuccess: String get() = pro.settingsBackupExportSuccess
+  val settingsBackupImportSuccess: String get() = pro.settingsBackupImportSuccess
+  val settingsBackupErrorMsg: String get() = pro.settingsBackupErrorMsg
+  val settingsAboutVersionFmt: String get() = pro.settingsAboutVersionFmt
+  val settingsAboutBody: String get() = pro.settingsAboutBody
+  val notifPermGrantedLabel: String get() = pro.notifPermGrantedLabel
+  val notifPermMissingLabel: String get() = pro.notifPermMissingLabel
+  val notifPermGrantBtn: String get() = pro.notifPermGrantBtn
+}
+
+@Immutable
+data class SonvaProStrings(
+  val videoResizeFit: String,
+  val videoResizeFill: String,
+  val videoResizeZoom: String,
+  val videoScreenLocked: String,
+  val videoTapToUnlock: String,
+  val videoBrightnessLabel: String,
+  val videoVolumeLabel: String,
+  val sleepTimerTitle: String,
+  val sleepTimerOff: String,
+  val sleepTimerMinutesFmt: String,
+  val sleepTimerEndOfTrack: String,
+  val audioOptionsTitle: String,
+  val lyricsResumeSync: String,
+  val lyricsSyncOffsetTitle: String,
+  val lyricsCopiedMsg: String,
+  val lyricsNotFoundOnlineMsg: String,
+  val lyricsInsertTimestamp: String,
+  val lyricsLineCountFmt: String,
+  val lyricsSyncedBadge: String,
+  val lyricsPlainBadge: String,
+  val cutterLoopLabel: String,
+  val cutterFadeInLabel: String,
+  val cutterFadeOutLabel: String,
+  val cutterResetRange: String,
+  val cutterStartLabel: String,
+  val cutterEndLabel: String,
+  val cutterZoomLabel: String,
+  val cutterPreset30s: String,
+  val settingsSecAppearance: String,
+  val settingsSecLibraryStorage: String,
+  val settingsSecPlaybackVideo: String,
+  val settingsSecPrivacyVault: String,
+  val settingsSecSystemAbout: String,
+  val settingsAvatarChange: String,
+  val settingsAvatarRemove: String,
+  val settingsAvatarTapHint: String,
+  val settingsEditNameAction: String,
+  val settingsBgColorfulNote: String,
+  val settingsRescanLibrary: String,
+  val settingsLibraryCountsFmt: String,
+  val settingsRescanSuccess: String,
+  val settingsShortFilterTitle: String,
+  val settingsShortFilterOff: String,
+  val settingsShortFilterSecFmt: String,
+  val settingsCacheTitle: String,
+  val settingsCacheSizeFmt: String,
+  val settingsClearCacheBtn: String,
+  val settingsCacheClearedMsg: String,
+  val settingsEqShortcutTitle: String,
+  val settingsEqShortcutSubtitle: String,
+  val settingsPauseHeadsetTitle: String,
+  val settingsPauseHeadsetSubtitle: String,
+  val settingsRememberPosTitle: String,
+  val settingsRememberPosSubtitle: String,
+  val settingsVideoResizeTitle: String,
+  val settingsVideoAutoRotateTitle: String,
+  val settingsVideoAutoRotateSubtitle: String,
+  val settingsVaultStatusConfigured: String,
+  val settingsVaultStatusUnset: String,
+  val settingsVaultSetupPinBtn: String,
+  val settingsVaultOpenBtn: String,
+  val settingsBackupTitle: String,
+  val settingsBackupSubtitle: String,
+  val settingsExportBackupBtn: String,
+  val settingsImportBackupBtn: String,
+  val settingsBackupExportSuccess: String,
+  val settingsBackupImportSuccess: String,
+  val settingsBackupErrorMsg: String,
+  val settingsAboutVersionFmt: String,
+  val settingsAboutBody: String,
+  val notifPermGrantedLabel: String,
+  val notifPermMissingLabel: String,
+  val notifPermGrantBtn: String,
 )
 
 val ArabicSonvaStrings = SonvaStrings(
@@ -472,6 +624,81 @@ val ArabicSonvaStrings = SonvaStrings(
   bassModeWarm = "دافئ 85Hz",
   bassModePunchy = "قوي 110Hz",
   bassMbcProtected = "محرك DSP مباشر • محدد نشط",
+  pro = SonvaProStrings(
+    videoResizeFit = "ملاءمة",
+    videoResizeFill = "تمديد",
+    videoResizeZoom = "تكبير",
+    videoScreenLocked = "الشاشة مقفلة",
+    videoTapToUnlock = "اضغط لفتح القفل",
+    videoBrightnessLabel = "السطوع",
+    videoVolumeLabel = "الصوت",
+    sleepTimerTitle = "مؤقت النوم",
+    sleepTimerOff = "إيقاف",
+    sleepTimerMinutesFmt = "%d دقيقة",
+    sleepTimerEndOfTrack = "نهاية المقطع الحالي",
+    audioOptionsTitle = "خيارات التشغيل",
+    lyricsResumeSync = "متابعة التزامن",
+    lyricsSyncOffsetTitle = "ضبط التزامن",
+    lyricsCopiedMsg = "تم نسخ السطر",
+    lyricsNotFoundOnlineMsg = "لم يتم العثور على كلمات متزامنة عبر الإنترنت",
+    lyricsInsertTimestamp = "إدراج التوقيت",
+    lyricsLineCountFmt = "%d سطر",
+    lyricsSyncedBadge = "متزامن LRC",
+    lyricsPlainBadge = "نص عادي",
+    cutterLoopLabel = "تكرار",
+    cutterFadeInLabel = "تدرج دخول",
+    cutterFadeOutLabel = "تدرج خروج",
+    cutterResetRange = "إعادة تعيين",
+    cutterStartLabel = "البداية",
+    cutterEndLabel = "النهاية",
+    cutterZoomLabel = "تكبير",
+    cutterPreset30s = "30 ث",
+    settingsSecAppearance = "المظهر واللغة",
+    settingsSecLibraryStorage = "المكتبة والتخزين المؤقت",
+    settingsSecPlaybackVideo = "الصوت والتشغيل والفيديو",
+    settingsSecPrivacyVault = "الخصوصية وأمان الخزنة",
+    settingsSecSystemAbout = "النسخ الاحتياطي والنظام",
+    settingsAvatarChange = "اختيار صورة شخصية",
+    settingsAvatarRemove = "حذف الصورة",
+    settingsAvatarTapHint = "اضغط لتغيير الصورة أو الاسم",
+    settingsEditNameAction = "تعديل الاسم",
+    settingsBgColorfulNote = "تظهر الخلفية المخصصة عند اختيار الوضع الملوّن",
+    settingsRescanLibrary = "إعادة فحص المكتبة",
+    settingsLibraryCountsFmt = "%d مقطع صوتي • %d فيديو",
+    settingsRescanSuccess = "تم تحديث المكتبة بنجاح",
+    settingsShortFilterTitle = "تصفية المقاطع القصيرة",
+    settingsShortFilterOff = "الكل",
+    settingsShortFilterSecFmt = "أقل من %d ث",
+    settingsCacheTitle = "الذاكرة المؤقتة",
+    settingsCacheSizeFmt = "الحجم المستخدم: %s",
+    settingsClearCacheBtn = "تنظيف",
+    settingsCacheClearedMsg = "تم تنظيف الذاكرة المؤقتة",
+    settingsEqShortcutTitle = "معادل الصوت والمؤثرات",
+    settingsEqShortcutSubtitle = "10 نطاقات • صدى • معالج Pegel",
+    settingsPauseHeadsetTitle = "إيقاف عند فصل السماعة",
+    settingsPauseHeadsetSubtitle = "إيقاف التشغيل تلقائياً عند قطع سماعة البلوتوث أو السلك",
+    settingsRememberPosTitle = "تذكّر موضع التشغيل",
+    settingsRememberPosSubtitle = "استكمال التشغيل من آخر ثانية عند إعادة فتح التطبيق",
+    settingsVideoResizeTitle = "وضع عرض الفيديو الافتراضي",
+    settingsVideoAutoRotateTitle = "تدوير تلقائي لملء الشاشة",
+    settingsVideoAutoRotateSubtitle = "التبديل للوضع الأفقي تلقائياً عند تشغيل الفيديو",
+    settingsVaultStatusConfigured = "مفعّل برمز PIN من 6 أرقام",
+    settingsVaultStatusUnset = "غير مفعّل بعد — أنشئ رمز حماية",
+    settingsVaultSetupPinBtn = "تعيين رمز PIN",
+    settingsVaultOpenBtn = "فتح الخزنة",
+    settingsBackupTitle = "النسخ الاحتياطي الشامل",
+    settingsBackupSubtitle = "تصدير واستيراد المظهر والقوائم والمفضلة والكلمات المخصصة",
+    settingsExportBackupBtn = "تصدير نسخة JSON",
+    settingsImportBackupBtn = "استعادة نسخة",
+    settingsBackupExportSuccess = "تم تصدير النسخة الاحتياطية بنجاح",
+    settingsBackupImportSuccess = "تمت استعادة الإعدادات والقوائم بنجاح",
+    settingsBackupErrorMsg = "تعذر قراءة ملف النسخة الاحتياطية",
+    settingsAboutVersionFmt = "الإصدار %s (%d)",
+    settingsAboutBody = "مشغّل صوت وفيديو محلي متكامل بتصميم زجاجي ديناميكي، مع معادل صوتي احترافي 10 نطاقات، كلمات متزامنة، قص النغمات، وخزنة فيديو مشفرة على الجهاز بدون جمع بيانات.",
+    notifPermGrantedLabel = "إذن إشعارات النظام مفعّل",
+    notifPermMissingLabel = "يلزم منح إذن الإشعارات من النظام",
+    notifPermGrantBtn = "تفعيل الإذن",
+  ),
 )
 
 val EnglishSonvaStrings = SonvaStrings(
@@ -706,6 +933,81 @@ val EnglishSonvaStrings = SonvaStrings(
   bassModeWarm = "Warm 85Hz",
   bassModePunchy = "Punch 110Hz",
   bassMbcProtected = "Direct DSP • Limiter ON",
+  pro = SonvaProStrings(
+    videoResizeFit = "Fit",
+    videoResizeFill = "Fill",
+    videoResizeZoom = "Zoom",
+    videoScreenLocked = "Screen Locked",
+    videoTapToUnlock = "Tap to unlock",
+    videoBrightnessLabel = "Brightness",
+    videoVolumeLabel = "Volume",
+    sleepTimerTitle = "Sleep Timer",
+    sleepTimerOff = "Off",
+    sleepTimerMinutesFmt = "%d min",
+    sleepTimerEndOfTrack = "End of track",
+    audioOptionsTitle = "Playback Options",
+    lyricsResumeSync = "Resume Sync",
+    lyricsSyncOffsetTitle = "Sync Offset",
+    lyricsCopiedMsg = "Lyric copied",
+    lyricsNotFoundOnlineMsg = "No online lyrics matched this track",
+    lyricsInsertTimestamp = "Insert Timestamp",
+    lyricsLineCountFmt = "%d lines",
+    lyricsSyncedBadge = "Synced LRC",
+    lyricsPlainBadge = "Plain Text",
+    cutterLoopLabel = "Loop",
+    cutterFadeInLabel = "Fade In",
+    cutterFadeOutLabel = "Fade Out",
+    cutterResetRange = "Reset",
+    cutterStartLabel = "Start",
+    cutterEndLabel = "End",
+    cutterZoomLabel = "Zoom",
+    cutterPreset30s = "30s",
+    settingsSecAppearance = "Appearance & Language",
+    settingsSecLibraryStorage = "Library & Storage Cache",
+    settingsSecPlaybackVideo = "Audio, Playback & Video",
+    settingsSecPrivacyVault = "Privacy & Hidden Vault",
+    settingsSecSystemAbout = "Backup, Notifications & About",
+    settingsAvatarChange = "Choose Avatar Photo",
+    settingsAvatarRemove = "Remove Photo",
+    settingsAvatarTapHint = "Tap avatar or card to customize",
+    settingsEditNameAction = "Edit Name",
+    settingsBgColorfulNote = "Custom wallpaper renders when Colorful mode is active",
+    settingsRescanLibrary = "Rescan Media Library",
+    settingsLibraryCountsFmt = "%d audio • %d videos",
+    settingsRescanSuccess = "Media library refreshed",
+    settingsShortFilterTitle = "Filter Short Audio Clips",
+    settingsShortFilterOff = "All",
+    settingsShortFilterSecFmt = "Under %ds",
+    settingsCacheTitle = "Cached Artwork & Peaks",
+    settingsCacheSizeFmt = "Used cache: %s",
+    settingsClearCacheBtn = "Clear",
+    settingsCacheClearedMsg = "App cache cleared",
+    settingsEqShortcutTitle = "Pro Equalizer & DSP",
+    settingsEqShortcutSubtitle = "10-band EQ • Room Reverb • Pegel Audio",
+    settingsPauseHeadsetTitle = "Pause on Headset Disconnect",
+    settingsPauseHeadsetSubtitle = "Auto-pause when wired or Bluetooth audio disconnects",
+    settingsRememberPosTitle = "Remember Playback Position",
+    settingsRememberPosSubtitle = "Resume queue and timestamp across app restarts",
+    settingsVideoResizeTitle = "Default Video Aspect Mode",
+    settingsVideoAutoRotateTitle = "Auto-Rotate Video Landscape",
+    settingsVideoAutoRotateSubtitle = "Automatically enter landscape mode when video opens",
+    settingsVaultStatusConfigured = "Protected with 6-digit Vault PIN",
+    settingsVaultStatusUnset = "Not protected yet — set a 6-digit PIN",
+    settingsVaultSetupPinBtn = "Set Vault PIN",
+    settingsVaultOpenBtn = "Open Vault",
+    settingsBackupTitle = "Full App Backup & Restore",
+    settingsBackupSubtitle = "Save and restore theme, playlists, favorites & custom lyrics",
+    settingsExportBackupBtn = "Export JSON Backup",
+    settingsImportBackupBtn = "Restore Backup",
+    settingsBackupExportSuccess = "Backup exported successfully",
+    settingsBackupImportSuccess = "Backup restored successfully",
+    settingsBackupErrorMsg = "Could not read or parse backup file",
+    settingsAboutVersionFmt = "Version %s (Build %d)",
+    settingsAboutBody = "Native offline audio & video player featuring 3-mode glassmorphic UI, 10-band DSP equalizer with room reverb, synced LRC lyrics, precision ringtone cutter, and AES-protected hidden video vault.",
+    notifPermGrantedLabel = "System notification permission granted",
+    notifPermMissingLabel = "System notification permission is required",
+    notifPermGrantBtn = "Grant Permission",
+  ),
 )
 
 val FrenchSonvaStrings = SonvaStrings(
@@ -941,6 +1243,81 @@ val FrenchSonvaStrings = SonvaStrings(
   bassModeWarm = "Chaud 85 Hz",
   bassModePunchy = "Percutant 110 Hz",
   bassMbcProtected = "DSP direct • Limiteur actif",
+  pro = SonvaProStrings(
+    videoResizeFit = "Ajuster",
+    videoResizeFill = "Remplir",
+    videoResizeZoom = "Zoom",
+    videoScreenLocked = "Écran verrouillé",
+    videoTapToUnlock = "Appuyez pour déverrouiller",
+    videoBrightnessLabel = "Luminosité",
+    videoVolumeLabel = "Volume",
+    sleepTimerTitle = "Minuteur",
+    sleepTimerOff = "Désactivé",
+    sleepTimerMinutesFmt = "%d min",
+    sleepTimerEndOfTrack = "Fin du titre",
+    audioOptionsTitle = "Options de lecture",
+    lyricsResumeSync = "Reprendre synchro",
+    lyricsSyncOffsetTitle = "Décalage synchro",
+    lyricsCopiedMsg = "Ligne copiée",
+    lyricsNotFoundOnlineMsg = "Aucune parole trouvée en ligne",
+    lyricsInsertTimestamp = "Insérer repère",
+    lyricsLineCountFmt = "%d lignes",
+    lyricsSyncedBadge = "Synchro LRC",
+    lyricsPlainBadge = "Texte brut",
+    cutterLoopLabel = "Boucle",
+    cutterFadeInLabel = "Fondu entrée",
+    cutterFadeOutLabel = "Fondu sortie",
+    cutterResetRange = "Réinitialiser",
+    cutterStartLabel = "Début",
+    cutterEndLabel = "Fin",
+    cutterZoomLabel = "Zoom",
+    cutterPreset30s = "30s",
+    settingsSecAppearance = "Apparence et Langue",
+    settingsSecLibraryStorage = "Bibliothèque et Cache",
+    settingsSecPlaybackVideo = "Audio, Lecture et Vidéo",
+    settingsSecPrivacyVault = "Confidentialité et Coffre",
+    settingsSecSystemAbout = "Sauvegarde et À propos",
+    settingsAvatarChange = "Choisir une photo",
+    settingsAvatarRemove = "Supprimer la photo",
+    settingsAvatarTapHint = "Appuyez pour personnaliser l'avatar ou le nom",
+    settingsEditNameAction = "Modifier le nom",
+    settingsBgColorfulNote = "Le fond personnalisé s'affiche en mode Coloré",
+    settingsRescanLibrary = "Réanalyser la bibliothèque",
+    settingsLibraryCountsFmt = "%d titres • %d vidéos",
+    settingsRescanSuccess = "Bibliothèque actualisée",
+    settingsShortFilterTitle = "Filtrer les pistes courtes",
+    settingsShortFilterOff = "Toutes",
+    settingsShortFilterSecFmt = "Moins de %ds",
+    settingsCacheTitle = "Cache pochettes & formes d'onde",
+    settingsCacheSizeFmt = "Cache utilisé : %s",
+    settingsClearCacheBtn = "Vider",
+    settingsCacheClearedMsg = "Cache vidé",
+    settingsEqShortcutTitle = "Égaliseur pro & DSP",
+    settingsEqShortcutSubtitle = "10 bandes • Réverbération • Moteur Pegel",
+    settingsPauseHeadsetTitle = "Pause au débranchement du casque",
+    settingsPauseHeadsetSubtitle = "Mettre en pause si Bluetooth ou câble est déconnecté",
+    settingsRememberPosTitle = "Mémoriser la position de lecture",
+    settingsRememberPosSubtitle = "Reprendre à la dernière seconde au redémarrage",
+    settingsVideoResizeTitle = "Format vidéo par défaut",
+    settingsVideoAutoRotateTitle = "Rotation paysage automatique",
+    settingsVideoAutoRotateSubtitle = "Basculer en paysage à l'ouverture d'une vidéo",
+    settingsVaultStatusConfigured = "Protégé par code PIN à 6 chiffres",
+    settingsVaultStatusUnset = "Non protégé — définissez un code PIN",
+    settingsVaultSetupPinBtn = "Définir le PIN",
+    settingsVaultOpenBtn = "Ouvrir le coffre",
+    settingsBackupTitle = "Sauvegarde & Restauration complète",
+    settingsBackupSubtitle = "Exporter et restaurer thèmes, listes, favoris et paroles",
+    settingsExportBackupBtn = "Exporter JSON",
+    settingsImportBackupBtn = "Restaurer",
+    settingsBackupExportSuccess = "Sauvegarde exportée avec succès",
+    settingsBackupImportSuccess = "Sauvegarde restaurée avec succès",
+    settingsBackupErrorMsg = "Impossible de lire le fichier de sauvegarde",
+    settingsAboutVersionFmt = "Version %s (%d)",
+    settingsAboutBody = "Lecteur audio et vidéo hors ligne avec interface vitrée 3 modes, égaliseur 10 bandes, paroles synchronisées, découpe audio et coffre vidéo chiffré localement.",
+    notifPermGrantedLabel = "Autorisation de notification accordée",
+    notifPermMissingLabel = "Autorisation système requise",
+    notifPermGrantBtn = "Autoriser",
+  ),
 )
 
 fun stringsFor(language: AppLanguage): SonvaStrings = when (language) {

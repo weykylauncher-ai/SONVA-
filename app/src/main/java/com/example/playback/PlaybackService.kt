@@ -11,13 +11,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.app.NotificationCompat
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
@@ -62,12 +57,7 @@ class PlaybackService : MediaSessionService() {
     super.onCreate()
     createNotificationChannel()
 
-    val audioAttrs = AudioAttributes.Builder()
-      .setUsage(C.USAGE_MEDIA)
-      .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-      .build()
-
-    player = createExoPlayerWithPcmTap(audioAttrs)
+    player = MediaEngineHolder.getOrCreatePlayer(this)
 
     val openAppIntent = PendingIntent.getActivity(
       this,
@@ -84,47 +74,23 @@ class PlaybackService : MediaSessionService() {
       .build()
     mediaSession = session
 
-    MediaEngineHolder.attach(
+    MediaEngineHolder.attachServiceSession(
       context = this,
       exoPlayer = player,
       session = session,
       notificationUpdater = ::updateForegroundNotification,
-      hasPcmTap = true,
-      hasDirectDsp = false,
-      usePegelOnly = true,
     )
 
-    startForeground(NOTIFICATION_ID, buildNotification(MediaEngineHolder.currentTrackOrNull()))
+    runCatching {
+      startForeground(NOTIFICATION_ID, buildNotification(MediaEngineHolder.currentTrackOrNull()))
+    }
     handler.post(ticker)
   }
 
-  @androidx.annotation.OptIn(UnstableApi::class)
-  private fun createExoPlayerWithPcmTap(audioAttrs: AudioAttributes): ExoPlayer {
-    val renderersFactory = object : DefaultRenderersFactory(this) {
-      override fun buildAudioSink(
-        context: Context,
-        enableFloatOutput: Boolean,
-        enableAudioTrackPlaybackParams: Boolean,
-      ): AudioSink {
-        return DefaultAudioSink.Builder(context)
-          .setEnableFloatOutput(enableFloatOutput)
-          .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-          .setAudioProcessors(
-            arrayOf(
-              MediaEngineHolder.pcmTapProcessor,
-              MediaEngineHolder.masterVolumeProcessor,
-            )
-          )
-          .build()
-      }
-    }
-    return ExoPlayer.Builder(this, renderersFactory)
-      .setAudioAttributes(audioAttrs, true)
-      .setHandleAudioBecomingNoisy(true)
-      .build()
-  }
-
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    runCatching {
+      startForeground(NOTIFICATION_ID, buildNotification(MediaEngineHolder.currentTrackOrNull()))
+    }
     updateForegroundNotification()
     return super.onStartCommand(intent, flags, startId)
   }
@@ -133,7 +99,7 @@ class PlaybackService : MediaSessionService() {
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     MediaEngineHolder.persistPlaybackProgress()
-    if (!player.isPlaying) {
+    if (!::player.isInitialized || !player.isPlaying) {
       stopSelf()
     }
     super.onTaskRemoved(rootIntent)
@@ -141,11 +107,11 @@ class PlaybackService : MediaSessionService() {
 
   override fun onDestroy() {
     handler.removeCallbacks(ticker)
-    MediaEngineHolder.persistPlaybackProgress()
-    MediaEngineHolder.releaseAudioEffects()
-    mediaSession?.release()
+    val attachedPlayer = if (::player.isInitialized) player else null
+    MediaEngineHolder.detachFromService(attachedPlayer)
+    runCatching { mediaSession?.release() }
     mediaSession = null
-    player.release()
+    runCatching { attachedPlayer?.release() }
     serviceScope.cancel()
     super.onDestroy()
   }

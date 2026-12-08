@@ -12,15 +12,22 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import com.example.data.model.AudioTrack
 import com.example.data.model.BassBoostMode
 import com.example.data.model.EqualizerState
+import com.example.data.model.PlaybackBehaviorSettings
 import com.example.data.model.PlaybackSnapshot
 import com.example.data.model.QueueEntry
 import com.example.data.model.QueueEntryOrigin
@@ -36,6 +43,7 @@ import com.example.playback.device.OutputDevice
 import com.example.playback.device.SonvaAutoApply
 import com.example.playback.device.SonvaDeviceWatcher
 import com.example.playback.device.SonvaHeadphoneCatalog
+import com.example.playback.pegel.ReverbRoom
 import com.example.playback.pegel.SoundState
 import com.example.playback.pegel.Tuning
 import kotlinx.coroutines.CoroutineScope
@@ -73,7 +81,7 @@ object MediaEngineHolder {
   private var virtualizer: Virtualizer? = null
   val visualizerEngine = AndroidVisualizerEngine()
 
-  val pegelCoordinator = PegelAudioCoordinator(externalReverbManaged = false)
+  val pegelCoordinator = PegelAudioCoordinator(externalReverbManaged = true)
   val pegelStatus: StateFlow<PegelRuntimeStatus> = pegelCoordinator.status
 
   @OptIn(UnstableApi::class)
@@ -83,6 +91,9 @@ object MediaEngineHolder {
   val pcmTapProcessor = SonvaPcmTapProcessor { samples, sampleRateHz ->
     visualizerEngine.onPcmSamples(samples, sampleRateHz)
   }
+
+  @OptIn(UnstableApi::class)
+  val reverbProcessor = SonvaReverbAudioProcessor()
 
   @OptIn(UnstableApi::class)
   val masterVolumeProcessor = SonvaMasterVolumeAudioProcessor()
@@ -125,23 +136,155 @@ object MediaEngineHolder {
   private var favoriteIds: MutableSet<String> = mutableSetOf()
   private var repeatMode: Int = 0
   private var shuffleMode: Boolean = false
+  private var playbackSpeed: Float = 1.0f
+  private var sleepTimerDeadlineMs: Long = 0L
+  private var sleepTimerEndOfTrack: Boolean = false
   private var lastRecordedPlayTrackId: String? = null
+  private val fallbackAttemptedEntryIds = mutableSetOf<String>()
+  private var preservedQueueIndex: Int = 0
+  private var preservedQueuePositionMs: Long = 0L
+  @Volatile private var pauseOnHeadsetDisconnect: Boolean = true
+  @Volatile private var rememberPlaybackPosition: Boolean = true
 
   private var onNotificationUpdate: (() -> Unit)? = null
 
   private val _playbackState = MutableStateFlow(PlaybackSnapshot())
   val playbackState: StateFlow<PlaybackSnapshot> = _playbackState.asStateFlow()
 
+  private val playbackTicker = object : Runnable {
+    override fun run() {
+      emitPlaybackState()
+      if (player?.isPlaying == true) {
+        mainHandler.postDelayed(this, 500L)
+      }
+    }
+  }
+
+  private val sleepTicker = object : Runnable {
+    override fun run() {
+      val deadline = sleepTimerDeadlineMs
+      if (deadline <= 0L) return
+      val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+      if (remaining <= 0L) {
+        sleepTimerDeadlineMs = 0L
+        pause()
+        emitPlaybackState()
+      } else {
+        emitPlaybackState()
+        mainHandler.postDelayed(this, 1000L)
+      }
+    }
+  }
+
   fun ensureServiceStarted(context: Context) {
     val ctx = context.applicationContext
     appContext = ctx
-    if (player != null) return
+    if (mediaSession != null) return
     val intent = Intent(ctx, PlaybackService::class.java)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      ctx.startForegroundService(intent)
-    } else {
-      ctx.startService(intent)
+    runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        ctx.startForegroundService(intent)
+      } else {
+        ctx.startService(intent)
+      }
     }
+  }
+
+  @OptIn(UnstableApi::class)
+  private fun createConfiguredExoPlayer(context: Context): ExoPlayer {
+    val audioAttrs = AudioAttributes.Builder()
+      .setUsage(C.USAGE_MEDIA)
+      .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+      .build()
+
+    val renderersFactory = object : DefaultRenderersFactory(context) {
+      override fun buildAudioSink(
+        ctx: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+      ): AudioSink {
+        return DefaultAudioSink.Builder(ctx)
+          .setEnableFloatOutput(enableFloatOutput)
+          .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+          .setAudioProcessors(
+            arrayOf(
+              pcmTapProcessor,
+              reverbProcessor,
+              masterVolumeProcessor,
+            )
+          )
+          .build()
+      }
+    }
+
+    return ExoPlayer.Builder(context, renderersFactory)
+      .setAudioAttributes(audioAttrs, true)
+      .setHandleAudioBecomingNoisy(pauseOnHeadsetDisconnect)
+      .build()
+  }
+
+  fun applyPlaybackBehavior(settings: PlaybackBehaviorSettings) {
+    pauseOnHeadsetDisconnect = settings.pauseOnHeadsetDisconnect
+    rememberPlaybackPosition = settings.rememberPlaybackPosition
+    mainHandler.post {
+      player?.setHandleAudioBecomingNoisy(settings.pauseOnHeadsetDisconnect)
+    }
+  }
+
+  /**
+   * Returns the active [ExoPlayer] or creates and configures it synchronously on the calling
+   * thread so user-initiated playback commands never drop while waiting for `PlaybackService`.
+   */
+  fun getOrCreatePlayer(context: Context): ExoPlayer {
+    val ctx = context.applicationContext
+    appContext = ctx
+    player?.let { return it }
+
+    val created = createConfiguredExoPlayer(ctx)
+    configureAttachedPlayer(
+      ctx = ctx,
+      exoPlayer = created,
+      session = mediaSession,
+      notificationUpdater = onNotificationUpdate,
+      hasPcmTap = true,
+      hasDirectDsp = false,
+      usePegelOnly = true,
+    )
+    if (queueEntries.isNotEmpty() && created.mediaItemCount == 0) {
+      val safeIdx = preservedQueueIndex.coerceIn(0, queueEntries.lastIndex)
+      val safePos = preservedQueuePositionMs.coerceAtLeast(0L)
+      created.setMediaItems(queueEntries.map(::buildMediaItem), safeIdx, safePos)
+      created.prepare()
+      created.playWhenReady = false
+      emitPlaybackState()
+    }
+    return created
+  }
+
+  fun attachServiceSession(
+    context: Context,
+    exoPlayer: ExoPlayer,
+    session: MediaSession,
+    notificationUpdater: () -> Unit,
+  ) {
+    val ctx = context.applicationContext
+    appContext = ctx
+    if (player === exoPlayer) {
+      mediaSession = session
+      onNotificationUpdate = notificationUpdater
+      emitPlaybackState()
+      notificationUpdater()
+      return
+    }
+    attach(
+      context = ctx,
+      exoPlayer = exoPlayer,
+      session = session,
+      notificationUpdater = notificationUpdater,
+      hasPcmTap = true,
+      hasDirectDsp = false,
+      usePegelOnly = true,
+    )
   }
 
   @OptIn(UnstableApi::class)
@@ -155,6 +298,27 @@ object MediaEngineHolder {
     usePegelOnly: Boolean = false,
   ) {
     val ctx = context.applicationContext
+    configureAttachedPlayer(
+      ctx = ctx,
+      exoPlayer = exoPlayer,
+      session = session,
+      notificationUpdater = notificationUpdater,
+      hasPcmTap = hasPcmTap,
+      hasDirectDsp = hasDirectDsp,
+      usePegelOnly = usePegelOnly,
+    )
+  }
+
+  @OptIn(UnstableApi::class)
+  private fun configureAttachedPlayer(
+    ctx: Context,
+    exoPlayer: ExoPlayer,
+    session: MediaSession?,
+    notificationUpdater: (() -> Unit)?,
+    hasPcmTap: Boolean,
+    hasDirectDsp: Boolean,
+    usePegelOnly: Boolean,
+  ) {
     playerListener?.let { prev -> runCatching { player?.removeListener(prev) } }
     deviceWatcherJob?.cancel()
     deviceWatcher?.stop()
@@ -180,6 +344,7 @@ object MediaEngineHolder {
 
       masterVolumeProcessor.setMasterVolumePercent(initialVolPercent)
       _masterVolumePercent.value = initialVolPercent
+      syncReverbProcessor()
 
       pegelCoordinator.initialize(
         packageName = ctx.packageName,
@@ -192,6 +357,7 @@ object MediaEngineHolder {
         playing = exoPlayer.isPlaying,
       )
     } else {
+      syncReverbProcessor()
       dspAudioProcessor.updateState(currentEqState)
     }
 
@@ -204,6 +370,9 @@ object MediaEngineHolder {
       val repo = UserPreferencesRepository.getInstance(ctx)
       repo.ensureMigrated()
       val eq = repo.equalizerStateFlow.first()
+      val behavior = runCatching { repo.playbackBehaviorFlow.first() }
+        .getOrDefault(PlaybackBehaviorSettings())
+      applyPlaybackBehavior(behavior)
       val dsFavs = repo.favoriteIdsFlow.first()
       if (dsFavs.isNotEmpty()) {
         favoriteIds = dsFavs.toMutableSet()
@@ -232,6 +401,7 @@ object MediaEngineHolder {
             mainHandler.post {
               currentSoundState = nextSound.normalized()
               currentActiveProfileId = profileId
+              syncReverbProcessor()
               pegelCoordinator.updateSoundState(currentSoundState)
             }
           },
@@ -240,12 +410,14 @@ object MediaEngineHolder {
         autoApply = applyEngine
 
         mainHandler.post {
+          if (player !== exoPlayer) return@post
           currentEqState = eq
           currentPegelSettings = snap.settings
           currentSoundState = snap.working
           currentActiveProfileId = snap.activeProfileId
           masterVolumeProcessor.setMasterVolumePercent(volPercent)
           _masterVolumePercent.value = volPercent
+          syncReverbProcessor()
           exoPlayer.volume = SonvaMasterVolumeControl.playerVolumeForPercent(volPercent)
 
           pegelCoordinator.initialize(
@@ -272,6 +444,7 @@ object MediaEngineHolder {
         }
       } else {
         mainHandler.post {
+          if (player !== exoPlayer) return@post
           currentEqState = eq
           exoPlayer.volume = resolvedPlayerVolume(usePegelOnlyMode, eq)
           dspAudioProcessor.updateState(eq)
@@ -295,8 +468,10 @@ object MediaEngineHolder {
         if (usePegelOnlyMode) {
           pegelCoordinator.onPlayingChanged(isPlaying)
         }
+        mainHandler.removeCallbacks(playbackTicker)
         if (isPlaying) {
           VideoPlaybackEngine.pauseIfPlaying()
+          mainHandler.post(playbackTicker)
           val current = currentTrackOrNull()
           if (current != null && current.id != lastRecordedPlayTrackId) {
             lastRecordedPlayTrackId = current.id
@@ -315,6 +490,10 @@ object MediaEngineHolder {
 
       override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         persistPlaybackProgress()
+        if (sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+          sleepTimerEndOfTrack = false
+          exoPlayer.pause()
+        }
         val current = currentTrackOrNull()
         if (current != null && exoPlayer.isPlaying && current.id != lastRecordedPlayTrackId) {
           lastRecordedPlayTrackId = current.id
@@ -327,11 +506,39 @@ object MediaEngineHolder {
       }
 
       override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_ENDED) {
+          sleepTimerEndOfTrack = false
+        }
         if (usePegelOnlyMode) {
           when (playbackState) {
             Player.STATE_ENDED -> pegelCoordinator.onPlaybackEnded()
             Player.STATE_IDLE -> pegelCoordinator.onPlaybackStopped()
             else -> pegelCoordinator.checkControlHealth()
+          }
+        }
+        emitPlaybackState()
+        onNotificationUpdate?.invoke()
+      }
+
+      override fun onPlayerError(error: PlaybackException) {
+        val idx = exoPlayer.currentMediaItemIndex
+        if (idx in queueEntries.indices) {
+          val entry = queueEntries[idx]
+          if (!fallbackAttemptedEntryIds.contains(entry.entryId)) {
+            val currentUri = exoPlayer.getMediaItemAt(idx).localConfiguration?.uri
+              ?: resolvePrimaryTrackUri(entry.track)
+            val fallbackUri = resolveFallbackTrackUri(entry.track, currentUri)
+            if (fallbackUri != null && fallbackUri != Uri.EMPTY) {
+              fallbackAttemptedEntryIds.add(entry.entryId)
+              val shouldPlay = exoPlayer.playWhenReady
+              exoPlayer.replaceMediaItem(idx, buildMediaItem(entry, fallbackUri))
+              exoPlayer.seekTo(idx, 0L)
+              exoPlayer.prepare()
+              exoPlayer.playWhenReady = shouldPlay
+              emitPlaybackState()
+              onNotificationUpdate?.invoke()
+              return
+            }
           }
         }
         emitPlaybackState()
@@ -345,8 +552,30 @@ object MediaEngineHolder {
     emitPlaybackState()
   }
 
+  /**
+   * Releases service-owned references cleanly when [PlaybackService.onDestroy] executes so
+   * [MediaEngineHolder.player] never retains a released [ExoPlayer] instance.
+   */
+  fun detachFromService(releasedPlayer: ExoPlayer? = null) {
+    mainHandler.removeCallbacks(playbackTicker)
+    val active = player
+    if (active != null && (releasedPlayer == null || active === releasedPlayer)) {
+      preservedQueueIndex = active.currentMediaItemIndex.coerceAtLeast(0)
+      preservedQueuePositionMs = active.currentPosition.coerceAtLeast(0L)
+    }
+    persistPlaybackProgress()
+    releaseAudioEffects()
+    onNotificationUpdate = null
+    mediaSession = null
+    if (releasedPlayer == null || player === releasedPlayer) {
+      player = null
+      emitPlaybackState()
+    }
+  }
+
   @OptIn(UnstableApi::class)
   fun releaseAudioEffects() {
+    mainHandler.removeCallbacks(playbackTicker)
     deviceWatcherJob?.cancel()
     deviceWatcherJob = null
     deviceWatcher?.stop()
@@ -356,6 +585,7 @@ object MediaEngineHolder {
     playerListener = null
 
     pcmTapProcessor.tapEnabled = false
+    reverbProcessor.reset()
     masterVolumeProcessor.reset()
     visualizerEngine.release()
     pegelCoordinator.shutdown()
@@ -366,6 +596,16 @@ object MediaEngineHolder {
     equalizer = null
     bassBoost = null
     virtualizer = null
+  }
+
+  @OptIn(UnstableApi::class)
+  private fun syncReverbProcessor() {
+    val targetRoom = if (usePegelOnlyMode && currentPegelSettings.enabled) {
+      currentSoundState.reverb
+    } else {
+      ReverbRoom.NONE
+    }
+    reverbProcessor.setRoom(targetRoom)
   }
 
   fun setVisualizerActive(active: Boolean) {
@@ -453,6 +693,7 @@ object MediaEngineHolder {
     currentActiveProfileId = activeProfileId
     if (usePegelOnlyMode) {
       player?.volume = SonvaMasterVolumeControl.playerVolumeForPercent(currentPegelSettings.masterVolumePercent)
+      syncReverbProcessor()
       pegelCoordinator.updateSoundState(clean)
     }
     if (persist) {
@@ -493,6 +734,7 @@ object MediaEngineHolder {
         pegelCoordinator.setMasterEnabled(clean.enabled)
       }
     }
+    syncReverbProcessor()
     syncVisualizerPipeline()
 
     if (persist) {
@@ -548,6 +790,7 @@ object MediaEngineHolder {
         masterEnabled = cleanSettings.enabled,
       )
     }
+    syncReverbProcessor()
     syncVisualizerPipeline()
   }
 
@@ -609,6 +852,7 @@ object MediaEngineHolder {
       }
     }
 
+    syncReverbProcessor()
     syncVisualizerPipeline()
 
     if (persist) {
@@ -856,9 +1100,36 @@ object MediaEngineHolder {
     }
   }
 
-  private fun buildMediaItem(entry: QueueEntry): MediaItem {
+  private fun withEnsuredPlayer(action: (ExoPlayer, Context) -> Unit) {
+    val ctx = appContext ?: return
+    val existing = player
+    if (existing != null) {
+      runOnPlayerLooper(existing) {
+        if (player === existing) {
+          action(existing, ctx)
+        } else {
+          withEnsuredPlayer(action)
+        }
+      }
+      return
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      val created = getOrCreatePlayer(ctx)
+      action(created, ctx)
+    } else {
+      mainHandler.post {
+        val created = getOrCreatePlayer(ctx)
+        action(created, ctx)
+      }
+    }
+  }
+
+  private fun buildMediaItem(
+    entry: QueueEntry,
+    overrideUri: Uri? = null,
+  ): MediaItem {
     val track = entry.track
-    val uri = buildTrackUri(track)
+    val uri = overrideUri ?: buildTrackUri(track)
     return MediaItem.Builder()
       .setMediaId(entry.entryId)
       .setUri(uri)
@@ -894,19 +1165,20 @@ object MediaEngineHolder {
     startPositionMs: Long = 0L,
     autoPlay: Boolean = true,
   ) {
-    val p = player ?: return
-    val ctx = appContext ?: return
+    if (appContext == null) return
     val gen = ++sessionGeneration
-    runOnPlayerLooper(p) {
-      if (player !== p || sessionGeneration != gen) return@runOnPlayerLooper
+    withEnsuredPlayer { p, ctx ->
+      if (player !== p || sessionGeneration != gen) return@withEnsuredPlayer
+      fallbackAttemptedEntryIds.clear()
       val entries = tracks.map { QueueEntry.fromTrack(it, origin = QueueEntryOrigin.SOURCE_TRACK) }
       queueEntries = entries
       currentQueueSource = source
       val safeIndex = if (entries.isEmpty()) 0 else startIndex.coerceIn(0, entries.lastIndex)
       val safePos = startPositionMs.coerceAtLeast(0L)
 
-      p.setMediaItems(entries.map(::buildMediaItem), safeIndex, safePos)
+      p.setMediaItems(entries.map { buildMediaItem(it) }, safeIndex, safePos)
       p.prepare()
+      VideoPlaybackEngine.pauseIfPlaying()
       p.playWhenReady = autoPlay
 
       MediaPreferences.saveQueueSession(ctx, queueEntries, currentQueueSource, safeIndex, safePos)
@@ -917,11 +1189,11 @@ object MediaEngineHolder {
 
   fun playAllFromLibrary(tracks: List<AudioTrack>, source: QueueSource) {
     if (tracks.isEmpty()) return
-    val p = player ?: return
-    val ctx = appContext ?: return
+    if (appContext == null) return
     val gen = ++sessionGeneration
-    runOnPlayerLooper(p) {
-      if (player !== p || sessionGeneration != gen) return@runOnPlayerLooper
+    withEnsuredPlayer { p, ctx ->
+      if (player !== p || sessionGeneration != gen) return@withEnsuredPlayer
+      fallbackAttemptedEntryIds.clear()
       val plan = QueueReorderResolver.resolvePlayAllPlan(source = source, currentRepeatMode = repeatMode)
       shuffleMode = plan.modes.shuffleMode
       repeatMode = plan.modes.repeatMode
@@ -933,8 +1205,9 @@ object MediaEngineHolder {
       queueEntries = entries
       currentQueueSource = plan.source
 
-      p.setMediaItems(entries.map(::buildMediaItem), plan.modes.startIndex, 0L)
+      p.setMediaItems(entries.map { buildMediaItem(it) }, plan.modes.startIndex, 0L)
       p.prepare()
+      VideoPlaybackEngine.pauseIfPlaying()
       p.playWhenReady = true
 
       MediaPreferences.saveQueueSession(ctx, queueEntries, plan.source, plan.modes.startIndex, 0L)
@@ -952,9 +1225,17 @@ object MediaEngineHolder {
       if (outcome !is MediaPreferences.QueueLoadOutcome.Ready) return@launch
       val entries = outcome.entries
       if (entries.isEmpty()) return@launch
+      val repo = UserPreferencesRepository.getInstance(context)
+      val behavior = runCatching { repo.playbackBehaviorFlow.first() }
+        .getOrDefault(PlaybackBehaviorSettings())
+      applyPlaybackBehavior(behavior)
       val savedSource = MediaPreferences.loadQueueSource(context)
       val savedIndex = MediaPreferences.loadIndex(context).coerceIn(0, entries.lastIndex)
-      val savedPos = MediaPreferences.loadPosition(context).coerceAtLeast(0L)
+      val savedPos = if (behavior.rememberPlaybackPosition) {
+        MediaPreferences.loadPosition(context).coerceAtLeast(0L)
+      } else {
+        0L
+      }
 
       val libraryOrder = if (savedSource == QueueSource.ALL_SONGS) {
         runCatching {
@@ -996,9 +1277,10 @@ object MediaEngineHolder {
         if (player !== p || sessionGeneration != restoreGen) return@runOnPlayerLooper
         if (p.mediaItemCount > 0 || queueEntries.isNotEmpty()) return@runOnPlayerLooper
 
+        fallbackAttemptedEntryIds.clear()
         queueEntries = finalEntries
         currentQueueSource = savedSource
-        p.setMediaItems(finalEntries.map(::buildMediaItem), finalIndex, savedPos)
+        p.setMediaItems(finalEntries.map { buildMediaItem(it) }, finalIndex, savedPos)
         p.prepare()
         p.playWhenReady = false
 
@@ -1009,15 +1291,13 @@ object MediaEngineHolder {
   }
 
   fun playNext(track: AudioTrack) {
-    val p = player ?: return
-    val ctx = appContext ?: return
-    if (queueEntries.isEmpty() || p.mediaItemCount == 0) {
-      loadQueue(listOf(track), QueueSource.UNKNOWN, 0, 0L, autoPlay = true)
-      return
-    }
-    sessionGeneration++
-    runOnPlayerLooper(p) {
-      if (player !== p) return@runOnPlayerLooper
+    if (appContext == null) return
+    withEnsuredPlayer { p, ctx ->
+      if (queueEntries.isEmpty() || p.mediaItemCount == 0) {
+        loadQueue(listOf(track), QueueSource.UNKNOWN, 0, 0L, autoPlay = true)
+        return@withEnsuredPlayer
+      }
+      sessionGeneration++
       val insertIndex = (p.currentMediaItemIndex + 1).coerceIn(0, queueEntries.size)
       val injected = QueueEntry.fromTrack(track, origin = QueueEntryOrigin.PLAY_NEXT_INJECTED)
       queueEntries = queueEntries.toMutableList().also { it.add(insertIndex, injected) }
@@ -1036,15 +1316,15 @@ object MediaEngineHolder {
   }
 
   fun jumpToQueueIndex(index: Int) {
-    val p = player ?: return
-    val ctx = appContext ?: return
-    runOnPlayerLooper(p) {
-      if (player !== p || index !in queueEntries.indices) return@runOnPlayerLooper
+    if (appContext == null) return
+    withEnsuredPlayer { p, ctx ->
+      if (index !in queueEntries.indices) return@withEnsuredPlayer
+      fallbackAttemptedEntryIds.remove(queueEntries[index].entryId)
       if (p.mediaItemCount != queueEntries.size) {
         val preservedSource = currentQueueSource
         val preservedEntries = queueEntries
         sessionGeneration++
-        p.setMediaItems(preservedEntries.map(::buildMediaItem), index, 0L)
+        p.setMediaItems(preservedEntries.map { buildMediaItem(it) }, index, 0L)
         p.prepare()
         VideoPlaybackEngine.pauseIfPlaying()
         p.playWhenReady = true
@@ -1052,6 +1332,9 @@ object MediaEngineHolder {
       } else {
         VideoPlaybackEngine.pauseIfPlaying()
         p.seekTo(index, 0L)
+        if (p.playbackState == Player.STATE_IDLE) {
+          p.prepare()
+        }
         p.play()
         MediaPreferences.saveQueueSession(ctx, queueEntries, currentQueueSource, index, 0L)
       }
@@ -1140,23 +1423,37 @@ object MediaEngineHolder {
   }
 
   fun togglePlayPause() {
-    val p = player ?: return
-    if (p.isPlaying) {
-      p.pause()
-    } else {
-      VideoPlaybackEngine.pauseIfPlaying()
-      p.play()
+    withEnsuredPlayer { p, _ ->
+      if (p.isPlaying) {
+        p.pause()
+      } else {
+        if (p.playbackState == Player.STATE_ENDED && p.mediaItemCount > 0) {
+          p.seekTo(0L)
+        }
+        if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
+          p.prepare()
+        }
+        VideoPlaybackEngine.pauseIfPlaying()
+        p.play()
+      }
+      emitPlaybackState()
+      onNotificationUpdate?.invoke()
     }
-    emitPlaybackState()
-    onNotificationUpdate?.invoke()
   }
 
   fun play() {
-    val p = player ?: return
-    VideoPlaybackEngine.pauseIfPlaying()
-    p.play()
-    emitPlaybackState()
-    onNotificationUpdate?.invoke()
+    withEnsuredPlayer { p, _ ->
+      if (p.playbackState == Player.STATE_ENDED && p.mediaItemCount > 0) {
+        p.seekTo(0L)
+      }
+      if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
+        p.prepare()
+      }
+      VideoPlaybackEngine.pauseIfPlaying()
+      p.play()
+      emitPlaybackState()
+      onNotificationUpdate?.invoke()
+    }
   }
 
   fun pause() {
@@ -1166,26 +1463,36 @@ object MediaEngineHolder {
   }
 
   fun next() {
-    val p = player ?: return
-    if (p.hasNextMediaItem()) p.seekToNextMediaItem()
-    else if (p.mediaItemCount > 0) p.seekTo(0, 0L)
-    p.play()
-    emitPlaybackState()
-    onNotificationUpdate?.invoke()
+    withEnsuredPlayer { p, _ ->
+      if (p.hasNextMediaItem()) p.seekToNextMediaItem()
+      else if (p.mediaItemCount > 0) p.seekTo(0, 0L)
+      if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
+        p.prepare()
+      }
+      VideoPlaybackEngine.pauseIfPlaying()
+      p.play()
+      emitPlaybackState()
+      onNotificationUpdate?.invoke()
+    }
   }
 
   fun previous() {
-    val p = player ?: return
-    if (p.currentPosition > 3000L) {
-      p.seekTo(0L)
-    } else if (p.hasPreviousMediaItem()) {
-      p.seekToPreviousMediaItem()
-    } else if (p.mediaItemCount > 0) {
-      p.seekTo(p.mediaItemCount - 1, 0L)
+    withEnsuredPlayer { p, _ ->
+      if (p.currentPosition > 3000L) {
+        p.seekTo(0L)
+      } else if (p.hasPreviousMediaItem()) {
+        p.seekToPreviousMediaItem()
+      } else if (p.mediaItemCount > 0) {
+        p.seekTo(p.mediaItemCount - 1, 0L)
+      }
+      if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
+        p.prepare()
+      }
+      VideoPlaybackEngine.pauseIfPlaying()
+      p.play()
+      emitPlaybackState()
+      onNotificationUpdate?.invoke()
     }
-    p.play()
-    emitPlaybackState()
-    onNotificationUpdate?.invoke()
   }
 
   fun seekTo(positionMs: Long) {
@@ -1229,6 +1536,48 @@ object MediaEngineHolder {
       else -> Player.REPEAT_MODE_OFF
     }
     p.shuffleModeEnabled = shuffleMode
+    p.setPlaybackSpeed(playbackSpeed)
+  }
+
+  fun setPlaybackSpeed(speed: Float) {
+    playbackSpeed = speed.coerceIn(0.5f, 2.0f)
+    val p = player
+    if (p != null) {
+      runOnPlayerLooper(p) {
+        p.setPlaybackSpeed(playbackSpeed)
+        emitPlaybackState()
+      }
+    } else {
+      emitPlaybackState()
+    }
+  }
+
+  fun startSleepTimerMinutes(minutes: Int) {
+    mainHandler.removeCallbacks(sleepTicker)
+    if (minutes <= 0) {
+      sleepTimerDeadlineMs = 0L
+      sleepTimerEndOfTrack = false
+      emitPlaybackState()
+      return
+    }
+    sleepTimerEndOfTrack = false
+    sleepTimerDeadlineMs = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L
+    mainHandler.postDelayed(sleepTicker, 1000L)
+    emitPlaybackState()
+  }
+
+  fun setSleepTimerEndOfTrack(enabled: Boolean) {
+    mainHandler.removeCallbacks(sleepTicker)
+    sleepTimerDeadlineMs = 0L
+    sleepTimerEndOfTrack = enabled
+    emitPlaybackState()
+  }
+
+  fun cancelSleepTimer() {
+    mainHandler.removeCallbacks(sleepTicker)
+    sleepTimerDeadlineMs = 0L
+    sleepTimerEndOfTrack = false
+    emitPlaybackState()
   }
 
   fun toggleFavoriteForCurrent(): Boolean {
@@ -1275,6 +1624,11 @@ object MediaEngineHolder {
     val idx = p?.currentMediaItemIndex ?: -1
     val current = if (idx in queueEntries.indices) queueEntries[idx].track else null
     val duration = (p?.duration ?: 0L).let { if (it < 0L) (current?.durationMs ?: 0L) else it }
+    val sleepRem = if (sleepTimerDeadlineMs > 0L) {
+      (sleepTimerDeadlineMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+    } else {
+      0L
+    }
     _playbackState.value = PlaybackSnapshot(
       playing = p?.isPlaying ?: false,
       positionMs = (p?.currentPosition ?: 0L).coerceAtLeast(0L),
@@ -1287,15 +1641,41 @@ object MediaEngineHolder {
       isFavorite = current != null && favoriteIds.contains(current.id),
       favoriteIds = favoriteIds.toSet(),
       queue = queueEntries.map { it.track },
+      playbackSpeed = playbackSpeed,
+      sleepTimerRemainingMs = sleepRem,
+      sleepTimerEndOfTrack = sleepTimerEndOfTrack,
     )
   }
 
-  private fun buildTrackUri(track: AudioTrack): Uri {
+  private fun buildTrackUri(track: AudioTrack): Uri = resolvePrimaryTrackUri(track)
+
+  /**
+   * Prefers MediaStore `content://` URIs first (required on Android 10+ Scoped Storage devices such
+   * as Huawei EMUI 10 / ART-L29 where `File(path).exists()` may succeed while direct file opens
+   * fail with `EACCES`), falling back to `file://` only when `track.uri` is blank.
+   */
+  internal fun resolvePrimaryTrackUri(track: AudioTrack): Uri {
+    if (track.uri.isNotBlank()) {
+      return Uri.parse(track.uri)
+    }
     val path = track.path
-    return if (!path.isNullOrBlank() && File(path).exists()) {
-      Uri.fromFile(File(path))
-    } else {
-      Uri.parse(track.uri)
+    if (!path.isNullOrBlank() && File(path).exists()) {
+      return Uri.fromFile(File(path))
+    }
+    return Uri.EMPTY
+  }
+
+  internal fun resolveFallbackTrackUri(track: AudioTrack, currentUri: Uri?): Uri? {
+    val scheme = currentUri?.scheme?.lowercase()
+    return when {
+      scheme == "content" || currentUri?.toString() == track.uri -> {
+        val path = track.path
+        if (!path.isNullOrBlank() && File(path).exists()) Uri.fromFile(File(path)) else null
+      }
+      scheme == "file" -> {
+        if (track.uri.isNotBlank() && track.uri != currentUri.toString()) Uri.parse(track.uri) else null
+      }
+      else -> null
     }
   }
 }

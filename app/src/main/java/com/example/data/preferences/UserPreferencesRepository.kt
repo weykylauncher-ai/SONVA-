@@ -12,10 +12,12 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppLanguage
 import com.example.data.model.BackgroundSettings
 import com.example.data.model.BassBoostMode
+import com.example.data.model.CacheStorageStats
 import com.example.data.model.EqualizerState
 import com.example.data.model.LyricLine
 import com.example.data.model.NotificationSettings
 import com.example.data.model.NotificationToneOption
+import com.example.data.model.PlaybackBehaviorSettings
 import com.example.data.model.SonvaThemeMode
 import com.example.data.model.SortDirection
 import com.example.data.model.VideoIdentityRecord
@@ -306,6 +308,23 @@ class UserPreferencesRepository private constructor(
 
   val hiddenVaultLockoutFlow: Flow<VaultLockoutRecord> = safeData.map { prefs ->
     HiddenVaultCrypto.decodeLockoutRecord(prefs[UserPrefKeys.HIDDEN_VAULT_LOCKOUT_JSON])
+  }
+
+  val profileAvatarPathFlow: Flow<String?> = safeData.map { prefs ->
+    prefs[UserPrefKeys.PROFILE_AVATAR_PATH]?.takeIf { it.isNotBlank() && File(it).exists() }
+  }
+
+  val minAudioDurationSecFlow: Flow<Int> = safeData.map { prefs ->
+    (prefs[UserPrefKeys.MIN_AUDIO_DURATION_SEC] ?: 0).coerceAtLeast(0)
+  }
+
+  val playbackBehaviorFlow: Flow<PlaybackBehaviorSettings> = safeData.map { prefs ->
+    PlaybackBehaviorSettings(
+      pauseOnHeadsetDisconnect = prefs[UserPrefKeys.PAUSE_ON_HEADSET_DISCONNECT] ?: true,
+      rememberPlaybackPosition = prefs[UserPrefKeys.REMEMBER_PLAYBACK_POSITION] ?: true,
+      defaultVideoResizeMode = (prefs[UserPrefKeys.DEFAULT_VIDEO_RESIZE_MODE] ?: 0).coerceIn(0, 2),
+      videoAutoRotateFullscreen = prefs[UserPrefKeys.VIDEO_AUTO_ROTATE_FULLSCREEN] ?: false,
+    )
   }
 
   suspend fun setWelcomeCompleted(userName: String, language: AppLanguage, accentColorArgb: Long) {
@@ -639,6 +658,259 @@ class UserPreferencesRepository private constructor(
       prefs[UserPrefKeys.NEW_SONG_NOTIF_SOUND_ENABLED] = settings.soundEnabled
       prefs[UserPrefKeys.NEW_SONG_NOTIF_TONE_KEY] = settings.toneKey
     }
+  }
+
+  suspend fun saveProfileAvatar(pickedImageUri: Uri?): Boolean {
+    if (pickedImageUri == null) return false
+    val existingPath = safeData.first()[UserPrefKeys.PROFILE_AVATAR_PATH]
+    val destDir = File(appContext.filesDir, "sonva_avatars").apply { mkdirs() }
+    val targetFile = File(destDir, "avatar_${System.currentTimeMillis()}.jpg")
+    val copied = runCatching {
+      appContext.contentResolver.openInputStream(pickedImageUri)?.use { input ->
+        targetFile.outputStream().use { output -> input.copyTo(output) }
+      }
+      targetFile.exists() && targetFile.length() > 0L
+    }.getOrDefault(false)
+    if (!copied) {
+      runCatching { targetFile.delete() }
+      return false
+    }
+    existingPath?.let { old ->
+      val oldFile = File(old)
+      if (oldFile.exists() && oldFile.parentFile == destDir) runCatching { oldFile.delete() }
+    }
+    dataStore.edit { prefs ->
+      prefs[UserPrefKeys.PROFILE_AVATAR_PATH] = targetFile.absolutePath
+    }
+    return true
+  }
+
+  suspend fun removeProfileAvatar() {
+    val existingPath = safeData.first()[UserPrefKeys.PROFILE_AVATAR_PATH]
+    if (!existingPath.isNullOrBlank()) {
+      runCatching { File(existingPath).delete() }
+    }
+    dataStore.edit { prefs ->
+      prefs.remove(UserPrefKeys.PROFILE_AVATAR_PATH)
+    }
+  }
+
+  suspend fun setMinAudioDurationSec(seconds: Int) {
+    dataStore.edit { prefs ->
+      prefs[UserPrefKeys.MIN_AUDIO_DURATION_SEC] = seconds.coerceIn(0, 300)
+    }
+  }
+
+  suspend fun savePlaybackBehavior(settings: PlaybackBehaviorSettings) {
+    dataStore.edit { prefs ->
+      prefs[UserPrefKeys.PAUSE_ON_HEADSET_DISCONNECT] = settings.pauseOnHeadsetDisconnect
+      prefs[UserPrefKeys.REMEMBER_PLAYBACK_POSITION] = settings.rememberPlaybackPosition
+      prefs[UserPrefKeys.DEFAULT_VIDEO_RESIZE_MODE] = settings.defaultVideoResizeMode.coerceIn(0, 2)
+      prefs[UserPrefKeys.VIDEO_AUTO_ROTATE_FULLSCREEN] = settings.videoAutoRotateFullscreen
+    }
+  }
+
+  suspend fun computeCacheStats(): CacheStorageStats {
+    val albumArtBytes = directoryBytes(File(appContext.cacheDir, "album_art"))
+    val videoThumbBytes = directoryBytes(File(appContext.cacheDir, "video_thumbnails"))
+    val trimTempBytes = directoryBytes(File(appContext.cacheDir, "sonva_trim_tmp"))
+    val prefs = safeData.first()
+    val waveformCount = prefs.asMap().keys.count { it.name.startsWith("waveform_peaks_") }
+    return CacheStorageStats(
+      totalBytes = albumArtBytes + videoThumbBytes + trimTempBytes,
+      albumArtBytes = albumArtBytes,
+      videoThumbBytes = videoThumbBytes,
+      trimTempBytes = trimTempBytes,
+      waveformEntryCount = waveformCount,
+    )
+  }
+
+  suspend fun clearAppCache(): CacheStorageStats {
+    listOf("album_art", "video_thumbnails", "sonva_trim_tmp").forEach { folder ->
+      val dir = File(appContext.cacheDir, folder)
+      if (dir.exists()) {
+        runCatching {
+          dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) child.deleteRecursively() else child.delete()
+          }
+        }
+      }
+    }
+    dataStore.edit { prefs ->
+      val waveformKeys = prefs.asMap().keys
+        .filter { it.name.startsWith("waveform_peaks_") }
+        .toList()
+      waveformKeys.forEach { key -> prefs.remove(key) }
+    }
+    return computeCacheStats()
+  }
+
+  suspend fun exportFullAppBackupJson(): String {
+    val prefs = safeData.first()
+    val favs = prefs[UserPrefKeys.FAVORITE_IDS] ?: MediaPreferences.loadFavorites(appContext)
+    val playlistNames = decodeJsonStringList(prefs[UserPrefKeys.CUSTOM_PLAYLIST_NAMES])
+
+    val root = JSONObject().apply {
+      put("schemaVersion", 1)
+      put("app", "Sonva")
+      put("exportedAtMs", System.currentTimeMillis())
+      put("userName", prefs[UserPrefKeys.USER_NAME].orEmpty())
+      put("languageCode", AppLanguage.fromCode(prefs[UserPrefKeys.APP_LANGUAGE]).code)
+      put("themeMode", SonvaThemeMode.fromWireName(prefs[UserPrefKeys.THEME_MODE]).wireName)
+      put("accentColorArgb", prefs[UserPrefKeys.ACCENT_COLOR_ARGB] ?: 0xFFFF9D2EL)
+      put("backgroundOpacity", prefs[UserPrefKeys.BACKGROUND_OPACITY] ?: 0.28)
+      put("backgroundBlur", prefs[UserPrefKeys.BACKGROUND_BLUR] ?: 0.0)
+      put("notificationEnabled", prefs[UserPrefKeys.NEW_SONG_NOTIF_ENABLED] ?: true)
+      put("notificationSoundEnabled", prefs[UserPrefKeys.NEW_SONG_NOTIF_SOUND_ENABLED] ?: true)
+      put(
+        "notificationToneKey",
+        NotificationToneOption.fromKey(prefs[UserPrefKeys.NEW_SONG_NOTIF_TONE_KEY]).key,
+      )
+      put("minAudioDurationSec", (prefs[UserPrefKeys.MIN_AUDIO_DURATION_SEC] ?: 0).coerceAtLeast(0))
+      put(
+        "playbackBehavior",
+        JSONObject().apply {
+          put("pauseOnHeadsetDisconnect", prefs[UserPrefKeys.PAUSE_ON_HEADSET_DISCONNECT] ?: true)
+          put("rememberPlaybackPosition", prefs[UserPrefKeys.REMEMBER_PLAYBACK_POSITION] ?: true)
+          put("defaultVideoResizeMode", (prefs[UserPrefKeys.DEFAULT_VIDEO_RESIZE_MODE] ?: 0).coerceIn(0, 2))
+          put("videoAutoRotateFullscreen", prefs[UserPrefKeys.VIDEO_AUTO_ROTATE_FULLSCREEN] ?: false)
+        },
+      )
+      put("favoriteIds", JSONArray(favs.toList()))
+      put(
+        "customPlaylists",
+        JSONObject().apply {
+          playlistNames.forEach { name ->
+            val trackIds = decodeJsonStringList(prefs[stringPreferencesKey("playlist_tracks_$name")])
+            put(name, JSONArray(trackIds))
+          }
+        },
+      )
+      put(
+        "customLyrics",
+        JSONObject().apply {
+          prefs.asMap().forEach { (key, value) ->
+            if (key.name.startsWith("custom_lyrics_") && value is String && value.isNotBlank()) {
+              val trackId = key.name.removePrefix("custom_lyrics_")
+              val parsed = runCatching { JSONArray(value) }.getOrNull()
+              if (trackId.isNotBlank() && parsed != null) {
+                put(trackId, parsed)
+              }
+            }
+          }
+        },
+      )
+    }
+    return root.toString(2)
+  }
+
+  suspend fun importFullAppBackupJson(rawJson: String): Boolean {
+    val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return false
+    if (root.optString("app") != "Sonva" && !root.has("schemaVersion")) return false
+
+    val parsedFavorites = mutableSetOf<String>()
+    root.optJSONArray("favoriteIds")?.let { arr ->
+      for (i in 0 until arr.length()) {
+        val id = arr.optString(i, "")
+        if (id.isNotBlank()) parsedFavorites.add(id)
+      }
+    }
+
+    val parsedPlaylists = linkedMapOf<String, List<String>>()
+    root.optJSONObject("customPlaylists")?.let { plObj ->
+      val keys = plObj.keys()
+      while (keys.hasNext()) {
+        val name = keys.next().trim()
+        if (name.isEmpty()) continue
+        val arr = plObj.optJSONArray(name)
+        val ids = if (arr != null) {
+          List(arr.length()) { idx -> arr.optString(idx, "") }.filter { it.isNotBlank() }
+        } else emptyList()
+        parsedPlaylists[name] = ids
+      }
+    }
+
+    val parsedLyrics = linkedMapOf<String, String>()
+    root.optJSONObject("customLyrics")?.let { lyrObj ->
+      val keys = lyrObj.keys()
+      while (keys.hasNext()) {
+        val trackId = keys.next().trim()
+        if (trackId.isEmpty()) continue
+        val arr = lyrObj.optJSONArray(trackId) ?: continue
+        parsedLyrics[trackId] = arr.toString()
+      }
+    }
+
+    dataStore.edit { prefs ->
+      if (root.has("userName")) {
+        prefs[UserPrefKeys.USER_NAME] = root.optString("userName", "").trim()
+      }
+      if (root.has("languageCode")) {
+        prefs[UserPrefKeys.APP_LANGUAGE] = AppLanguage.fromCode(root.optString("languageCode")).code
+      }
+      if (root.has("themeMode")) {
+        prefs[UserPrefKeys.THEME_MODE] = SonvaThemeMode.fromWireName(root.optString("themeMode")).wireName
+      }
+      if (root.has("accentColorArgb")) {
+        prefs[UserPrefKeys.ACCENT_COLOR_ARGB] = root.optLong("accentColorArgb", 0xFFFF9D2EL)
+      }
+      if (root.has("backgroundOpacity")) {
+        prefs[UserPrefKeys.BACKGROUND_OPACITY] = root.optDouble("backgroundOpacity", 0.28).coerceIn(0.0, 0.85)
+      }
+      if (root.has("backgroundBlur")) {
+        prefs[UserPrefKeys.BACKGROUND_BLUR] = root.optDouble("backgroundBlur", 0.0).coerceIn(0.0, 20.0)
+      }
+      if (root.has("notificationEnabled")) {
+        prefs[UserPrefKeys.NEW_SONG_NOTIF_ENABLED] = root.optBoolean("notificationEnabled", true)
+      }
+      if (root.has("notificationSoundEnabled")) {
+        prefs[UserPrefKeys.NEW_SONG_NOTIF_SOUND_ENABLED] = root.optBoolean("notificationSoundEnabled", true)
+      }
+      if (root.has("notificationToneKey")) {
+        prefs[UserPrefKeys.NEW_SONG_NOTIF_TONE_KEY] =
+          NotificationToneOption.fromKey(root.optString("notificationToneKey")).key
+      }
+      if (root.has("minAudioDurationSec")) {
+        prefs[UserPrefKeys.MIN_AUDIO_DURATION_SEC] = root.optInt("minAudioDurationSec", 0).coerceIn(0, 300)
+      }
+      root.optJSONObject("playbackBehavior")?.let { pb ->
+        prefs[UserPrefKeys.PAUSE_ON_HEADSET_DISCONNECT] = pb.optBoolean("pauseOnHeadsetDisconnect", true)
+        prefs[UserPrefKeys.REMEMBER_PLAYBACK_POSITION] = pb.optBoolean("rememberPlaybackPosition", true)
+        prefs[UserPrefKeys.DEFAULT_VIDEO_RESIZE_MODE] = pb.optInt("defaultVideoResizeMode", 0).coerceIn(0, 2)
+        prefs[UserPrefKeys.VIDEO_AUTO_ROTATE_FULLSCREEN] = pb.optBoolean("videoAutoRotateFullscreen", false)
+      }
+      if (root.has("favoriteIds")) {
+        prefs[UserPrefKeys.FAVORITE_IDS] = parsedFavorites
+      }
+      if (root.has("customPlaylists")) {
+        val mergedNames = decodeJsonStringList(prefs[UserPrefKeys.CUSTOM_PLAYLIST_NAMES]).toMutableList()
+        parsedPlaylists.forEach { (name, ids) ->
+          if (!mergedNames.contains(name)) mergedNames.add(name)
+          val key = stringPreferencesKey("playlist_tracks_$name")
+          val existingIds = decodeJsonStringList(prefs[key]).toMutableList()
+          ids.forEach { id -> if (!existingIds.contains(id)) existingIds.add(id) }
+          prefs[key] = JSONArray(existingIds).toString()
+        }
+        prefs[UserPrefKeys.CUSTOM_PLAYLIST_NAMES] = JSONArray(mergedNames).toString()
+      }
+      if (parsedLyrics.isNotEmpty()) {
+        val avail = (prefs[UserPrefKeys.LYRICS_AVAILABLE_TRACKS] ?: emptySet()).toMutableSet()
+        parsedLyrics.forEach { (trackId, encoded) ->
+          prefs[stringPreferencesKey("custom_lyrics_$trackId")] = encoded
+          avail.add(trackId.lowercase())
+        }
+        prefs[UserPrefKeys.LYRICS_AVAILABLE_TRACKS] = avail
+      }
+    }
+    if (root.has("favoriteIds")) {
+      MediaPreferences.saveFavorites(appContext, parsedFavorites)
+    }
+    return true
+  }
+
+  private fun directoryBytes(dir: File): Long {
+    if (!dir.exists()) return 0L
+    return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
   }
 
   suspend fun getCachedWaveform(sourceKey: String): List<Float>? {

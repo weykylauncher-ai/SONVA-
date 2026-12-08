@@ -305,4 +305,12 @@ object UserPrefKeys {
   val HIDDEN_VAULT_PIN_ENVELOPE = stringPreferencesKey("hidden_vault_pin_envelope_v1")
   val HIDDEN_VAULT_BIOMETRIC_ENABLED = booleanPreferencesKey("hidden_vault_biometric_enabled_v1")
   val HIDDEN_VAULT_LOCKOUT_JSON = stringPreferencesKey("hidden_vault_lockout_v1")
+
+  // Settings Pro Preferences
+  val PROFILE_AVATAR_PATH = stringPreferencesKey("profile_avatar_path_v1")
+  val MIN_AUDIO_DURATION_SEC = androidx.datastore.preferences.core.intPreferencesKey("min_audio_duration_sec_v1")
+  val PAUSE_ON_HEADSET_DISCONNECT = booleanPreferencesKey("pause_on_headset_disconnect_v1")
+  val REMEMBER_PLAYBACK_POSITION = booleanPreferencesKey("remember_playback_position_v1")
+  val DEFAULT_VIDEO_RESIZE_MODE = androidx.datastore.preferences.core.intPreferencesKey("default_video_resize_mode_v1")
+  val VIDEO_AUTO_ROTATE_FULLSCREEN = booleanPreferencesKey("video_auto_rotate_fullscreen_v1")
 }

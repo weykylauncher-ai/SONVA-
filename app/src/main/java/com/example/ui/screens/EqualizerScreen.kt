@@ -34,11 +34,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
@@ -190,10 +190,10 @@ fun EqualizerScreen(
       ) {
         IconButton(
           onClick = onBack,
-          modifier = Modifier.size(44.dp).testTag("appbar_back_button"),
+          modifier = Modifier.size(48.dp).testTag("appbar_back_button"),
         ) {
           Icon(
-            Icons.Rounded.KeyboardArrowDown,
+            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
             contentDescription = stringResource(R.string.cd_back),
             tint = EqNeonCyan,
             modifier = Modifier.size(28.dp),

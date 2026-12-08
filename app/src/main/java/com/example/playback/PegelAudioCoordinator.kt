@@ -802,6 +802,9 @@ class PegelAudioCoordinator(
   private fun publishLocked(strategy: PegelSessionStrategy, engState: EngineState) {
     lastStrategy = strategy
     val active = engState.target != Target.None && !engState.failed && isPlaying && masterEnabled
+    val effectiveChainStatus = engState.status?.let { st ->
+      if (externalReverbManaged) st.copy(reverb = true) else st
+    }
     _status.value = PegelRuntimeStatus(
       strategy = strategy,
       target = engState.target,
@@ -812,7 +815,7 @@ class PegelAudioCoordinator(
       },
       isEffectsActive = active,
       isPlaybackPlaying = isPlaying,
-      chainStatus = engState.status,
+      chainStatus = effectiveChainStatus,
       verification = lastVerification,
       privateSessionError = lastPrivateError,
       globalFallbackError = lastGlobalError,

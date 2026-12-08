@@ -42,7 +42,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
@@ -551,9 +551,10 @@ fun GlassAppBar(
             .testTag("appbar_back_button"),
         ) {
           Icon(
-            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
             contentDescription = stringResource(R.string.cd_back),
             tint = glass.textPrimary,
+            modifier = Modifier.size(28.dp),
           )
         }
         Spacer(Modifier.width(12.dp))
@@ -803,8 +804,16 @@ fun AddToPlaylistDialog(
   var showCreate by remember { mutableStateOf(false) }
   var newPlaylistName by remember { mutableStateOf("") }
 
-  val containerBg = if (glass.isLight) Color(0xFFF7F8FC) else Color(0xFF1D1539)
-  val borderCol = if (glass.isLight) glass.cardBorder else Color.White.copy(alpha = 0.14f)
+  val containerBg = when (glass.themeMode) {
+    SonvaThemeMode.LIGHT -> Color(0xFFF7F8FC)
+    SonvaThemeMode.DARK -> Color(0xFF0F0F12)
+    SonvaThemeMode.COLORFUL -> Color(0xFF141B29)
+  }
+  val borderCol = when (glass.themeMode) {
+    SonvaThemeMode.LIGHT -> glass.cardBorder
+    SonvaThemeMode.DARK -> Color.White.copy(alpha = 0.12f)
+    SonvaThemeMode.COLORFUL -> Color.White.copy(alpha = 0.20f)
+  }
 
   Dialog(
     onDismissRequest = {
@@ -1100,6 +1109,12 @@ fun formatDurationMs(ms: Long): String {
   } else {
     String.format(Locale.US, "%02d:%02d", min, sec)
   }
+}
+
+fun formatDurationTenthsMs(ms: Long): String {
+  val safeMs = ms.coerceAtLeast(0L)
+  val tenths = (safeMs % 1000L) / 100L
+  return "${formatDurationMs(safeMs)}.$tenths"
 }
 
 fun shareAudioTrack(context: Context, track: AudioTrack) {

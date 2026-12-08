@@ -11,7 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -22,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,11 +36,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -52,11 +55,17 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -71,6 +80,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -101,18 +111,73 @@ import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.data.lyrics.LyricsParser
-import com.example.data.model.AudioTrack
 import com.example.data.model.PlaybackSnapshot
 import com.example.data.model.PlaylistSummary
+import com.example.data.model.SonvaThemeMode
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.AlbumArtImage
-import com.example.ui.components.GlassCard
 import com.example.ui.components.SonvaConcavePlayPauseButton
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.shareAudioTrack
 import com.example.ui.i18n.LocalSonvaStrings
+import com.example.ui.theme.LocalSonvaGlass
+import com.example.ui.theme.SonvaGlassTokens
 import com.example.ui.viewmodel.LyricsUiState
 import java.io.File
+import kotlin.math.abs
+
+private data class MusicPlayerPalette(
+  val sheetContainer: Color,
+  val cardSurface: Color,
+  val cardElevated: Color,
+  val border: Color,
+  val pillSurface: Color,
+  val textPrimary: Color,
+  val textSecondary: Color,
+  val textMuted: Color,
+  val inactiveTrack: Color,
+  val thumbBorder: Color,
+)
+
+private fun resolveMusicPlayerPalette(glass: SonvaGlassTokens): MusicPlayerPalette =
+  when (glass.themeMode) {
+    SonvaThemeMode.LIGHT -> MusicPlayerPalette(
+      sheetContainer = Color(0xFFFDFEFF),
+      cardSurface = Color.White.copy(alpha = 0.86f),
+      cardElevated = Color.White.copy(alpha = 0.94f),
+      border = glass.cardBorder,
+      pillSurface = Color(0xFF0F172A).copy(alpha = 0.06f),
+      textPrimary = glass.textPrimary,
+      textSecondary = glass.textSecondary,
+      textMuted = glass.textMuted,
+      inactiveTrack = Color(0xFF0F172A).copy(alpha = 0.16f),
+      thumbBorder = Color(0xFF0F172A).copy(alpha = 0.25f),
+    )
+    SonvaThemeMode.DARK -> MusicPlayerPalette(
+      sheetContainer = Color(0xFF0B0B0D),
+      cardSurface = Color(0xFF0E0E12).copy(alpha = 0.88f),
+      cardElevated = Color(0xFF16161C).copy(alpha = 0.92f),
+      border = Color.White.copy(alpha = 0.13f),
+      pillSurface = Color.White.copy(alpha = 0.08f),
+      textPrimary = Color(0xFFF6F8FC),
+      textSecondary = Color(0xFFB5C0D2),
+      textMuted = Color(0xFF7D899E),
+      inactiveTrack = Color.White.copy(alpha = 0.16f),
+      thumbBorder = Color.White.copy(alpha = 0.45f),
+    )
+    SonvaThemeMode.COLORFUL -> MusicPlayerPalette(
+      sheetContainer = Color(0xFF141B29),
+      cardSurface = Color.White.copy(alpha = 0.12f),
+      cardElevated = Color(0xFF101725).copy(alpha = 0.62f),
+      border = Color.White.copy(alpha = 0.22f),
+      pillSurface = Color.White.copy(alpha = 0.14f),
+      textPrimary = Color.White,
+      textSecondary = Color(0xFFDDE5F4),
+      textMuted = Color(0xFFAEBBD1),
+      inactiveTrack = Color.White.copy(alpha = 0.20f),
+      thumbBorder = Color.White.copy(alpha = 0.50f),
+    )
+  }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,14 +202,21 @@ fun MusicPlayerScreen(
   customPlaylists: List<PlaylistSummary> = emptyList(),
   favoriteCount: Int = if (playbackState.isFavorite) 1 else 0,
   onCreatePlaylistWithTrack: ((String, String) -> Unit)? = null,
+  onSetPlaybackSpeed: (Float) -> Unit = {},
+  onStartSleepTimerMinutes: (Int) -> Unit = {},
+  onSetSleepTimerEndOfTrack: (Boolean) -> Unit = {},
+  onCancelSleepTimer: () -> Unit = {},
 ) {
   val track = playbackState.currentTrack
   val strings = LocalSonvaStrings.current
+  val glass = LocalSonvaGlass.current
+  val palette = remember(glass) { resolveMusicPlayerPalette(glass) }
   val accent = MaterialTheme.colorScheme.primary
   val context = LocalContext.current
 
   var showQueueSheet by remember { mutableStateOf(false) }
   var showAddToPlaylist by remember { mutableStateOf(false) }
+  var showOptionsSheet by remember { mutableStateOf(false) }
 
   if (track != null && showAddToPlaylist) {
     val resolvedNames = remember(customPlaylists, customPlaylistNames) {
@@ -184,11 +256,187 @@ fun MusicPlayerScreen(
     )
   }
 
+  if (track != null && showOptionsSheet) {
+    ModalBottomSheet(
+      onDismissRequest = { showOptionsSheet = false },
+      containerColor = palette.sheetContainer,
+      contentColor = palette.textPrimary,
+      shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 28.dp)
+          .testTag("player_options_sheet"),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Text(
+          text = strings.audioOptionsTitle,
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = palette.textPrimary,
+        )
+
+        // Speed section
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(Icons.Rounded.Speed, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+          Text(
+            text = "${strings.playbackSpeed} • ${playbackState.playbackSpeed}x",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary,
+          )
+        }
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+            val selected = abs(playbackState.playbackSpeed - spd) < 0.02f
+            FilterChip(
+              selected = selected,
+              onClick = { onSetPlaybackSpeed(spd) },
+              label = { Text("${spd}x", fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = accent.copy(alpha = 0.22f),
+                selectedLabelColor = accent,
+                containerColor = palette.pillSurface,
+                labelColor = palette.textPrimary,
+              ),
+              border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = selected,
+                borderColor = palette.border,
+                selectedBorderColor = accent,
+              ),
+              modifier = Modifier.testTag("player_speed_chip_${spd}"),
+            )
+          }
+        }
+
+        HorizontalDivider(color = palette.border)
+
+        // Sleep Timer section
+        val sleepActiveLabel = when {
+          playbackState.sleepTimerEndOfTrack -> strings.sleepTimerEndOfTrack
+          playbackState.sleepTimerRemainingMs > 0L -> formatDurationMs(playbackState.sleepTimerRemainingMs)
+          else -> strings.sleepTimerOff
+        }
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+          Text(
+            text = "${strings.sleepTimerTitle} • $sleepActiveLabel",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary,
+          )
+        }
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          val isOff = !playbackState.sleepTimerEndOfTrack && playbackState.sleepTimerRemainingMs <= 0L
+          FilterChip(
+            selected = isOff,
+            onClick = onCancelSleepTimer,
+            label = { Text(strings.sleepTimerOff) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.22f),
+              selectedLabelColor = accent,
+              containerColor = palette.pillSurface,
+              labelColor = palette.textPrimary,
+            ),
+            modifier = Modifier.testTag("player_sleep_off_chip"),
+          )
+          listOf(15, 30, 45, 60).forEach { mins ->
+            FilterChip(
+              selected = false,
+              onClick = { onStartSleepTimerMinutes(mins) },
+              label = { Text(String.format(strings.sleepTimerMinutesFmt, mins)) },
+              colors = FilterChipDefaults.filterChipColors(
+                containerColor = palette.pillSurface,
+                labelColor = palette.textPrimary,
+              ),
+              modifier = Modifier.testTag("player_sleep_${mins}m_chip"),
+            )
+          }
+          FilterChip(
+            selected = playbackState.sleepTimerEndOfTrack,
+            onClick = { onSetSleepTimerEndOfTrack(!playbackState.sleepTimerEndOfTrack) },
+            label = { Text(strings.sleepTimerEndOfTrack) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.22f),
+              selectedLabelColor = accent,
+              containerColor = palette.pillSurface,
+              labelColor = palette.textPrimary,
+            ),
+            modifier = Modifier.testTag("player_sleep_eot_chip"),
+          )
+        }
+
+        HorizontalDivider(color = palette.border)
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          OutlinedButton(
+            onClick = {
+              showOptionsSheet = false
+              onOpenLyrics(track.id)
+            },
+            border = BorderStroke(1.dp, palette.border),
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("player_options_lyrics_btn"),
+          ) {
+            Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(strings.lyrics, color = palette.textPrimary)
+          }
+          OutlinedButton(
+            onClick = {
+              showOptionsSheet = false
+              shareAudioTrack(context, track)
+            },
+            border = BorderStroke(1.dp, palette.border),
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("player_share_button"),
+          ) {
+            Icon(Icons.Rounded.Share, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(strings.shareTrack, color = palette.textPrimary)
+          }
+        }
+      }
+    }
+  }
+
   if (showQueueSheet) {
+    val sheetQueueListState = rememberLazyListState()
+    LaunchedEffect(showQueueSheet, playbackState.currentIndex) {
+      if (playbackState.currentIndex in playbackState.queue.indices) {
+        sheetQueueListState.scrollToItem((playbackState.currentIndex - 1).coerceAtLeast(0))
+      }
+    }
     ModalBottomSheet(
       onDismissRequest = { showQueueSheet = false },
-      containerColor = Color(0xFF0A0B10),
-      contentColor = Color.White,
+      containerColor = palette.sheetContainer,
+      contentColor = palette.textPrimary,
       shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
       Column(
@@ -208,53 +456,76 @@ fun MusicPlayerScreen(
             text = strings.queueSheetTitle,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = palette.textPrimary,
           )
           Text(
             text = "${playbackState.queue.size} ${strings.songCountLabel}",
             style = MaterialTheme.typography.titleMedium,
-            color = Color.White.copy(alpha = 0.72f),
+            color = palette.textSecondary,
           )
         }
 
         LazyColumn(
+          state = sheetQueueListState,
           modifier = Modifier.height(400.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           itemsIndexed(playbackState.queue) { idx, qTrack ->
             val isCur = idx == playbackState.currentIndex
-            Row(
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = if (isCur) accent.copy(alpha = 0.16f) else palette.pillSurface.copy(alpha = 0.55f),
+              border = BorderStroke(
+                width = 1.dp,
+                color = if (isCur) accent else palette.border.copy(alpha = 0.5f),
+              ),
+              onClick = {
+                onJumpToQueueIndex(idx)
+                showQueueSheet = false
+              },
               modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (isCur) accent.copy(alpha = 0.16f) else Color.Transparent)
-                .clickable {
-                  onJumpToQueueIndex(idx)
-                  showQueueSheet = false
-                }
-                .padding(horizontal = 8.dp, vertical = 6.dp)
                 .testTag("queue_item_$idx"),
-              verticalAlignment = Alignment.CenterVertically,
             ) {
-              AlbumArtImage(artUri = qTrack.albumArtUri, size = 50.dp, cornerRadius = 12.dp)
-              Spacer(Modifier.width(12.dp))
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = qTrack.displayTitle,
-                  style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content),
-                  fontWeight = FontWeight.SemiBold,
-                  color = if (isCur) accent else Color.White,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                  text = qTrack.displayArtist,
-                  style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                  color = Color.White.copy(alpha = 0.65f),
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                AlbumArtImage(artUri = qTrack.albumArtUri, size = 48.dp, cornerRadius = 12.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = qTrack.displayTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content),
+                    fontWeight = if (isCur) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (isCur) accent else palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Spacer(Modifier.height(2.dp))
+                  Text(
+                    text = qTrack.displayArtist,
+                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                Spacer(Modifier.width(8.dp))
+                if (isCur) {
+                  Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = strings.nowPlaying,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp),
+                  )
+                } else {
+                  Text(
+                    text = formatDurationMs(qTrack.durationMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textMuted,
+                  )
+                }
               }
             }
           }
@@ -288,6 +559,7 @@ fun MusicPlayerScreen(
     label = "player_swipe_down_offset",
   )
 
+  // Responsive root container: honors LIGHT, DARK, COLORFUL without hiding AppBackgroundLayer!
   Box(
     modifier = Modifier
       .fillMaxSize()
@@ -295,7 +567,7 @@ fun MusicPlayerScreen(
         translationY = animatedOffsetY
         alpha = (1f - (animatedOffsetY / 1200f)).coerceIn(0.60f, 1f)
       }
-      .background(Color(0xFF141312))
+      .testTag("music_player_root_${glass.themeMode.wireName}")
       .pointerInput(Unit) {
         var cumulativeUp = 0f
         detectVerticalDragGestures(
@@ -342,6 +614,14 @@ fun MusicPlayerScreen(
         else -> Uri.parse(clean)
       }
     }
+
+    // Subtle album-art ambient layer scaled per ThemeMode so LIGHT stays bright,
+    // DARK stays true OLED black, and COLORFUL lets wallpaper + accent glass shine!
+    val artBlurAlpha = when (glass.themeMode) {
+      SonvaThemeMode.LIGHT -> 0.16f
+      SonvaThemeMode.DARK -> 0.24f
+      SonvaThemeMode.COLORFUL -> 0.28f
+    }
     if (artModel != null) {
       SubcomposeAsyncImage(
         model = artModel,
@@ -349,44 +629,62 @@ fun MusicPlayerScreen(
         contentScale = ContentScale.Crop,
         modifier = Modifier
           .fillMaxSize()
-          .blur(42.dp),
+          .blur(46.dp)
+          .alpha(artBlurAlpha),
       )
-    } else {
+    } else if (glass.themeMode != SonvaThemeMode.DARK) {
       Image(
         painter = painterResource(R.drawable.sonva_background),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = Modifier
           .fillMaxSize()
-          .blur(32.dp),
+          .blur(36.dp)
+          .alpha(if (glass.themeMode == SonvaThemeMode.LIGHT) 0.10f else 0.18f),
       )
     }
 
-    // Deep charcoal moody gradient matching original MusicPlayer screenshot
+    // Theme-aware atmospheric gradient wash
+    val washColors = when (glass.themeMode) {
+      SonvaThemeMode.LIGHT -> listOf(
+        Color(0xFFF8FAFF).copy(alpha = 0.80f),
+        accent.copy(alpha = 0.06f),
+        Color(0xFFF1F5FB).copy(alpha = 0.90f),
+      )
+      SonvaThemeMode.DARK -> listOf(
+        Color.Black.copy(alpha = 0.72f),
+        Color(0xFF0A0A0D).copy(alpha = 0.84f),
+        Color.Black.copy(alpha = 0.94f),
+      )
+      SonvaThemeMode.COLORFUL -> listOf(
+        accent.copy(alpha = 0.18f),
+        Color(0xFF0B101C).copy(alpha = 0.34f),
+        Color(0xFF070A12).copy(alpha = 0.56f),
+      )
+    }
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(
-          Brush.verticalGradient(
-            listOf(
-              Color(0xFF1E1D1B).copy(alpha = 0.72f),
-              Color(0xFF181716).copy(alpha = 0.84f),
-              Color(0xFF0E0D0C).copy(alpha = 0.94f),
-            )
-          )
-        )
+        .background(Brush.verticalGradient(washColors)),
     )
 
     if (track == null) {
       Column(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+        modifier = Modifier
+          .fillMaxSize()
+          .safeDrawingPadding()
+          .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
       ) {
-        Text(strings.noTracksFound, color = Color.White, style = MaterialTheme.typography.titleMedium)
+        Text(strings.noTracksFound, color = palette.textPrimary, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(16.dp))
         IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
-          Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = stringResource(R.string.cd_back), tint = Color.White)
+          Icon(
+            Icons.Rounded.KeyboardArrowDown,
+            contentDescription = stringResource(R.string.cd_back),
+            tint = palette.textPrimary,
+          )
         }
       }
       return@Box
@@ -406,7 +704,10 @@ fun MusicPlayerScreen(
       }
 
       if (!isWideLandscape) {
-        // PORTRAIT FULL PLAYER (structural LTR lock, natural script directionality for text)
+        // PORTRAIT FULL PLAYER (structural LTR lock preserving bounds tests + responsive 3-mode tokens)
+        var artDragX by remember { mutableFloatStateOf(0f) }
+        val animatedArtX by animateFloatAsState(targetValue = artDragX, label = "art_swipe_x")
+
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
           Column(
             modifier = Modifier
@@ -414,36 +715,83 @@ fun MusicPlayerScreen(
               .testTag("player_portrait_layout"),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
+            val activeBadgeText = when {
+              playbackState.sleepTimerEndOfTrack -> strings.sleepTimerEndOfTrack
+              playbackState.sleepTimerRemainingMs > 0L -> formatDurationMs(playbackState.sleepTimerRemainingMs)
+              abs(playbackState.playbackSpeed - 1.0f) >= 0.02f -> "${playbackState.playbackSpeed}x"
+              else -> strings.nowPlaying
+            }
+
             PlayerTopBar(
               isFavorite = playbackState.isFavorite,
+              centerBadgeText = activeBadgeText,
+              hasActiveTimerOrSpeed = playbackState.sleepTimerEndOfTrack ||
+                playbackState.sleepTimerRemainingMs > 0L ||
+                abs(playbackState.playbackSpeed - 1.0f) >= 0.02f,
               accent = accent,
+              palette = palette,
               onClose = onClose,
+              onOpenOptions = { showOptionsSheet = true },
               onToggleFavorite = onToggleFavorite,
               onAddToPlaylist = { showAddToPlaylist = true },
             )
 
             Spacer(Modifier.weight(0.35f))
 
-            Surface(
-              shape = RoundedCornerShape(24.dp),
-              color = Color.Black.copy(alpha = 0.25f),
-              border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-              shadowElevation = 18.dp,
-              modifier = Modifier.size(290.dp),
+            // Ambient radial halo + Swipeable Album Art Card (swipe left/right to skip track)
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier.pointerInput(track.id) {
+                detectHorizontalDragGestures(
+                  onDragEnd = {
+                    if (artDragX < -90f) onNext() else if (artDragX > 90f) onPrevious()
+                    artDragX = 0f
+                  },
+                  onDragCancel = { artDragX = 0f },
+                  onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    artDragX = (artDragX + dragAmount).coerceIn(-160f, 160f)
+                  },
+                )
+              },
             ) {
-              AlbumArtImage(
-                artUri = track.albumArtUri,
-                size = 290.dp,
-                cornerRadius = 24.dp,
-              )
+              Canvas(modifier = Modifier.size(318.dp)) {
+                drawCircle(
+                  brush = Brush.radialGradient(
+                    colors = listOf(
+                      accent.copy(alpha = if (playbackState.playing) 0.24f else 0.12f),
+                      Color.Transparent,
+                    ),
+                  ),
+                )
+              }
+
+              Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = palette.cardSurface,
+                border = BorderStroke(1.dp, palette.border),
+                shadowElevation = if (glass.isLight) 14.dp else 18.dp,
+                modifier = Modifier
+                  .size(286.dp)
+                  .graphicsLayer {
+                    translationX = animatedArtX * 0.45f
+                    rotationZ = animatedArtX * 0.025f
+                  },
+              ) {
+                AlbumArtImage(
+                  artUri = track.albumArtUri,
+                  size = 286.dp,
+                  cornerRadius = 24.dp,
+                )
+              }
             }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
 
             Text(
               text = track.displayTitle,
               style = MaterialTheme.typography.headlineSmall.copy(textDirection = TextDirection.Content),
-              color = Color.White,
+              color = palette.textPrimary,
               fontWeight = FontWeight.Bold,
               textAlign = TextAlign.Center,
               maxLines = 1,
@@ -453,9 +801,9 @@ fun MusicPlayerScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-              text = track.displayArtist,
+              text = if (track.album.isNotBlank()) "${track.displayArtist} • ${track.album}" else track.displayArtist,
               style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-              color = Color.White.copy(alpha = 0.72f),
+              color = palette.textSecondary,
               textAlign = TextAlign.Center,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -467,50 +815,57 @@ fun MusicPlayerScreen(
               positionMs = playbackState.positionMs,
               durationMs = playbackState.durationMs,
               accent = accent,
+              palette = palette,
               onSeekTo = onSeekTo,
             )
 
             Spacer(Modifier.height(6.dp))
 
             // 2-line centered synced lyrics preview directly beneath the slider
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = palette.cardSurface.copy(alpha = if (glass.themeMode == SonvaThemeMode.LIGHT) 0.72f else 0.45f),
+              border = BorderStroke(1.dp, palette.border.copy(alpha = 0.65f)),
+              onClick = { onOpenLyrics(track.id) },
               modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .clickable { onOpenLyrics(track.id) }
-                .padding(horizontal = 12.dp, vertical = 6.dp)
                 .testTag("player_lyric_preview_pill"),
             ) {
-              val firstLine = activeLyricPair.first
-              val secondLine = activeLyricPair.second
-              if (!firstLine.isNullOrBlank()) {
-                Text(
-                  text = firstLine,
-                  style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                  color = Color.White.copy(alpha = 0.88f),
-                  textAlign = TextAlign.Center,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                if (!secondLine.isNullOrBlank()) {
-                  Spacer(Modifier.height(4.dp))
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              ) {
+                val firstLine = activeLyricPair.first
+                val secondLine = activeLyricPair.second
+                if (!firstLine.isNullOrBlank()) {
                   Text(
-                    text = secondLine,
-                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                    color = Color.White.copy(alpha = 0.54f),
+                    text = firstLine,
+                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
+                  if (!secondLine.isNullOrBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                      text = secondLine,
+                      style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                      color = palette.textSecondary,
+                      textAlign = TextAlign.Center,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                } else {
+                  Text(
+                    text = strings.lyrics,
+                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                    color = palette.textMuted,
+                    textAlign = TextAlign.Center,
+                  )
                 }
-              } else {
-                Text(
-                  text = strings.lyrics,
-                  style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                  color = Color.White.copy(alpha = 0.45f),
-                  textAlign = TextAlign.Center,
-                )
               }
             }
 
@@ -521,6 +876,7 @@ fun MusicPlayerScreen(
               shuffleMode = playbackState.shuffleMode,
               repeatMode = playbackState.repeatMode,
               accent = accent,
+              palette = palette,
               onToggleShuffle = onToggleShuffle,
               onPrevious = onPrevious,
               onPlayPause = onPlayPause,
@@ -528,42 +884,51 @@ fun MusicPlayerScreen(
               onCycleRepeat = onCycleRepeat,
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Clean 3-icon Bottom Dock (Queue | Equalizer | Audio Cutter)
-            Row(
+            // Clean 3-icon Bottom Dock Card (Queue | Equalizer | Audio Cutter)
+            Surface(
+              shape = RoundedCornerShape(20.dp),
+              color = palette.cardSurface,
+              border = BorderStroke(1.dp, palette.border),
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
-              horizontalArrangement = Arrangement.SpaceEvenly,
-              verticalAlignment = Alignment.CenterVertically,
+                .padding(bottom = 6.dp),
             ) {
-              DockIcon(
-                icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                cd = stringResource(R.string.cd_queue),
-                tag = "player_queue_button",
-                tint = Color.White.copy(alpha = 0.72f),
-                onClick = { showQueueSheet = true },
-              )
-              DockIcon(
-                icon = Icons.Rounded.GraphicEq,
-                cd = stringResource(R.string.cd_equalizer),
-                tag = "player_eq_button",
-                tint = Color.White.copy(alpha = 0.88f),
-                onClick = onOpenEqualizer,
-              )
-              DockIcon(
-                icon = Icons.Rounded.ContentCut,
-                cd = stringResource(R.string.cd_cutter),
-                tag = "player_cutter_button",
-                tint = Color.White.copy(alpha = 0.72f),
-                onClick = { onOpenCutter(track.id) },
-              )
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                DockIcon(
+                  icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                  cd = stringResource(R.string.cd_queue),
+                  tag = "player_queue_button",
+                  tint = palette.textSecondary,
+                  onClick = { showQueueSheet = true },
+                )
+                DockIcon(
+                  icon = Icons.Rounded.GraphicEq,
+                  cd = stringResource(R.string.cd_equalizer),
+                  tag = "player_eq_button",
+                  tint = accent,
+                  onClick = onOpenEqualizer,
+                )
+                DockIcon(
+                  icon = Icons.Rounded.ContentCut,
+                  cd = stringResource(R.string.cd_cutter),
+                  tag = "player_cutter_button",
+                  tint = palette.textSecondary,
+                  onClick = { onOpenCutter(track.id) },
+                )
+              }
             }
           }
         }
       } else {
-        // LANDSCAPE 3-COLUMN PLAYER (matching original landscape design)
+        // LANDSCAPE 3-COLUMN PLAYER (theme-adaptive across LIGHT / DARK / COLORFUL)
         val queueListState = rememberLazyListState()
         val lyricsListState = rememberLazyListState()
         val activeLyricIdx = remember(lyricsState.lines, playbackState.positionMs) {
@@ -574,7 +939,7 @@ fun MusicPlayerScreen(
         LaunchedEffect(playbackState.currentIndex, playbackState.queue.size) {
           if (playbackState.currentIndex in playbackState.queue.indices) {
             queueListState.animateScrollToItem(
-              index = (playbackState.currentIndex - 1).coerceAtLeast(0)
+              index = (playbackState.currentIndex - 1).coerceAtLeast(0),
             )
           }
         }
@@ -582,7 +947,7 @@ fun MusicPlayerScreen(
         LaunchedEffect(activeLyricIdx) {
           if (activeLyricIdx >= 0 && activeLyricIdx < lyricsState.lines.size) {
             lyricsListState.animateScrollToItem(
-              index = (activeLyricIdx - 1).coerceAtLeast(0)
+              index = (activeLyricIdx - 1).coerceAtLeast(0),
             )
           }
         }
@@ -595,7 +960,7 @@ fun MusicPlayerScreen(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            // LEFT PANE: Large Rounded Album Art + Pill Transport Card + Artist & Title
+            // LEFT PANE: Rounded Album Art + Pill Transport Card + Artist & Title
             Column(
               modifier = Modifier
                 .weight(0.29f)
@@ -613,8 +978,8 @@ fun MusicPlayerScreen(
                 val artSize = minOf(maxWidth, maxHeight).coerceAtLeast(96.dp)
                 Surface(
                   shape = RoundedCornerShape(22.dp),
-                  color = Color.Black.copy(alpha = 0.25f),
-                  border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                  color = palette.cardSurface,
+                  border = BorderStroke(1.dp, palette.border),
                   shadowElevation = 12.dp,
                   modifier = Modifier.size(artSize),
                 ) {
@@ -630,8 +995,8 @@ fun MusicPlayerScreen(
 
               Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White.copy(alpha = 0.06f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                color = palette.cardSurface,
+                border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Row(
@@ -650,7 +1015,7 @@ fun MusicPlayerScreen(
                     Icon(
                       imageVector = Icons.Rounded.SkipPrevious,
                       contentDescription = stringResource(R.string.cd_previous),
-                      tint = Color.White,
+                      tint = palette.textPrimary,
                       modifier = Modifier.size(26.dp),
                     )
                   }
@@ -673,7 +1038,7 @@ fun MusicPlayerScreen(
                     Icon(
                       imageVector = Icons.Rounded.SkipNext,
                       contentDescription = stringResource(R.string.cd_next),
-                      tint = Color.White,
+                      tint = palette.textPrimary,
                       modifier = Modifier.size(26.dp),
                     )
                   }
@@ -696,7 +1061,7 @@ fun MusicPlayerScreen(
               Text(
                 text = track.displayTitle,
                 style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                color = Color.White.copy(alpha = 0.78f),
+                color = palette.textSecondary,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 modifier = Modifier
@@ -705,7 +1070,7 @@ fun MusicPlayerScreen(
               )
             }
 
-            // CENTER PANE: Scrollable Curved Queue List + Luminous Gold Curved Divider bowing toward Right Pane
+            // CENTER PANE: Scrollable Curved Queue List + Luminous Gold Curved Divider
             Box(
               modifier = Modifier
                 .weight(0.37f)
@@ -722,17 +1087,17 @@ fun MusicPlayerScreen(
               ) {
                 itemsIndexed(playbackState.queue) { idx, qTrack ->
                   val isCur = idx == playbackState.currentIndex
-                  val curveEndIndent = when (kotlin.math.abs(idx - playbackState.currentIndex)) {
+                  val curveEndIndent = when (abs(idx - playbackState.currentIndex)) {
                     0 -> 0.dp
                     1 -> 5.dp
                     else -> 10.dp
                   }
                   Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isCur) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f),
+                    color = if (isCur) accent.copy(alpha = 0.16f) else palette.cardSurface,
                     border = BorderStroke(
                       1.dp,
-                      if (isCur) accent else Color.White.copy(alpha = 0.10f),
+                      if (isCur) accent else palette.border,
                     ),
                     onClick = { onJumpToQueueIndex(idx) },
                     modifier = Modifier
@@ -755,7 +1120,7 @@ fun MusicPlayerScreen(
                           text = qTrack.displayTitle,
                           style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                           fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
-                          color = Color.White,
+                          color = if (isCur) accent else palette.textPrimary,
                           maxLines = 1,
                           overflow = TextOverflow.Ellipsis,
                         )
@@ -763,7 +1128,7 @@ fun MusicPlayerScreen(
                         Text(
                           text = formatDurationMs(qTrack.durationMs),
                           style = MaterialTheme.typography.labelSmall,
-                          color = Color.White.copy(alpha = 0.55f),
+                          color = palette.textMuted,
                         )
                       }
                     }
@@ -771,7 +1136,7 @@ fun MusicPlayerScreen(
                 }
               }
 
-              // Luminous metallic Gold curved divider bowing toward Region 1 (Lyrics, SeekBar & Controls)
+              // Luminous metallic Gold curved divider bowing toward Region 1
               Canvas(
                 modifier = Modifier
                   .align(Alignment.CenterEnd)
@@ -791,7 +1156,6 @@ fun MusicPlayerScreen(
                   quadraticTo(geom.ctrlX, geom.midY, geom.startX, size.height)
                 }
 
-                // Soft outer ambient golden glow
                 drawPath(
                   path = arcPath,
                   brush = Brush.verticalGradient(
@@ -806,7 +1170,6 @@ fun MusicPlayerScreen(
                   style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round),
                 )
 
-                // Inner warm golden glow
                 drawPath(
                   path = arcPath,
                   brush = Brush.verticalGradient(
@@ -821,7 +1184,6 @@ fun MusicPlayerScreen(
                   style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
                 )
 
-                // Crisp metallic gold arc core
                 drawPath(
                   path = arcPath,
                   brush = Brush.verticalGradient(
@@ -836,7 +1198,6 @@ fun MusicPlayerScreen(
                   style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
                 )
 
-                // Luminous gold center bead on exact Bezier apex
                 val dotCenter = Offset(geom.apexX, geom.midY)
                 drawCircle(
                   brush = Brush.radialGradient(
@@ -863,7 +1224,7 @@ fun MusicPlayerScreen(
               }
             }
 
-            // RIGHT PANE (Region 1): Dark Rounded Lyrics Card + Slim Seek Bar & Times + Repeat/Heart/Shuffle Row
+            // RIGHT PANE (Region 1): Theme-aware Lyrics Card + Slim Seek Bar & Times + Repeat/Heart/Shuffle Row
             Column(
               modifier = Modifier
                 .weight(0.34f)
@@ -873,8 +1234,8 @@ fun MusicPlayerScreen(
             ) {
               Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color.Black.copy(alpha = 0.30f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                color = palette.cardSurface,
+                border = BorderStroke(1.dp, palette.border),
                 onClick = { onOpenLyrics(track.id) },
                 modifier = Modifier
                   .weight(1f)
@@ -896,7 +1257,7 @@ fun MusicPlayerScreen(
                         style = (if (isActive) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium)
                           .copy(textDirection = TextDirection.Content),
                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isActive) Color.White else Color.White.copy(alpha = 0.52f),
+                        color = if (isActive) palette.textPrimary else palette.textMuted,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                       )
@@ -912,7 +1273,7 @@ fun MusicPlayerScreen(
                     Text(
                       text = strings.lyrics,
                       style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                      color = Color.White.copy(alpha = 0.50f),
+                      color = palette.textMuted,
                       textAlign = TextAlign.Center,
                     )
                   }
@@ -927,6 +1288,7 @@ fun MusicPlayerScreen(
                 positionMs = pos,
                 durationMs = dur,
                 accent = accent,
+                palette = palette,
                 onSeekTo = onSeekTo,
                 modifier = Modifier.fillMaxWidth(),
               )
@@ -940,13 +1302,13 @@ fun MusicPlayerScreen(
                 Text(
                   text = formatDurationMs(pos),
                   style = MaterialTheme.typography.labelMedium,
-                  color = Color.White.copy(alpha = 0.72f),
+                  color = palette.textSecondary,
                   modifier = Modifier.testTag("player_elapsed_time"),
                 )
                 Text(
                   text = formatDurationMs(dur),
                   style = MaterialTheme.typography.labelMedium,
-                  color = Color.White.copy(alpha = 0.72f),
+                  color = palette.textSecondary,
                   modifier = Modifier.testTag("player_total_time"),
                 )
               }
@@ -967,7 +1329,7 @@ fun MusicPlayerScreen(
                   Icon(
                     imageVector = if (playbackState.repeatMode == 1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     contentDescription = stringResource(R.string.cd_repeat),
-                    tint = if (playbackState.repeatMode > 0) accent else Color.White.copy(alpha = 0.85f),
+                    tint = if (playbackState.repeatMode > 0) accent else palette.textPrimary,
                     modifier = Modifier.size(26.dp),
                   )
                 }
@@ -981,7 +1343,7 @@ fun MusicPlayerScreen(
                   Icon(
                     imageVector = if (playbackState.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = stringResource(R.string.cd_favorite),
-                    tint = if (playbackState.isFavorite) Color(0xFFFF4D6D) else Color.White.copy(alpha = 0.85f),
+                    tint = if (playbackState.isFavorite) Color(0xFFFF4D6D) else palette.textPrimary,
                     modifier = Modifier.size(26.dp),
                   )
                 }
@@ -995,7 +1357,7 @@ fun MusicPlayerScreen(
                   Icon(
                     imageVector = Icons.Rounded.Shuffle,
                     contentDescription = stringResource(R.string.cd_shuffle),
-                    tint = if (playbackState.shuffleMode) accent else Color.White.copy(alpha = 0.85f),
+                    tint = if (playbackState.shuffleMode) accent else palette.textPrimary,
                     modifier = Modifier.size(26.dp),
                   )
                 }
@@ -1011,8 +1373,12 @@ fun MusicPlayerScreen(
 @Composable
 private fun PlayerTopBar(
   isFavorite: Boolean,
+  centerBadgeText: String,
+  hasActiveTimerOrSpeed: Boolean,
   accent: Color,
+  palette: MusicPlayerPalette,
   onClose: () -> Unit,
+  onOpenOptions: () -> Unit,
   onToggleFavorite: () -> Unit,
   onAddToPlaylist: () -> Unit,
 ) {
@@ -1030,12 +1396,44 @@ private fun PlayerTopBar(
       Icon(
         Icons.Rounded.KeyboardArrowDown,
         contentDescription = stringResource(R.string.cd_back),
-        tint = Color.White.copy(alpha = 0.85f),
+        tint = palette.textPrimary,
         modifier = Modifier.size(30.dp),
       )
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Center clickable Playback Options Pill (Speed + Sleep Timer + Share)
+    Surface(
+      shape = RoundedCornerShape(50),
+      color = if (hasActiveTimerOrSpeed) accent.copy(alpha = 0.18f) else palette.pillSurface,
+      border = BorderStroke(1.dp, if (hasActiveTimerOrSpeed) accent else palette.border),
+      onClick = onOpenOptions,
+      modifier = Modifier
+        .heightIn(min = 38.dp)
+        .testTag("player_options_pill"),
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Tune,
+          contentDescription = null,
+          tint = if (hasActiveTimerOrSpeed) accent else palette.textSecondary,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = centerBadgeText,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = if (hasActiveTimerOrSpeed) accent else palette.textPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
       IconButton(
         onClick = onToggleFavorite,
         modifier = Modifier
@@ -1045,7 +1443,7 @@ private fun PlayerTopBar(
         Icon(
           imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
           contentDescription = stringResource(R.string.cd_favorite),
-          tint = if (isFavorite) Color(0xFFFF4D6D) else Color.White.copy(alpha = 0.78f),
+          tint = if (isFavorite) Color(0xFFFF4D6D) else palette.textPrimary,
           modifier = Modifier.size(26.dp),
         )
       }
@@ -1058,7 +1456,7 @@ private fun PlayerTopBar(
         Icon(
           imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
           contentDescription = stringResource(R.string.cd_add_to_playlist),
-          tint = Color.White.copy(alpha = 0.78f),
+          tint = palette.textPrimary,
           modifier = Modifier.size(26.dp),
         )
       }
@@ -1071,6 +1469,7 @@ private fun PlayerInlineSeekRow(
   positionMs: Long,
   durationMs: Long,
   accent: Color,
+  palette: MusicPlayerPalette,
   onSeekTo: (Long) -> Unit,
 ) {
   val dur = durationMs.coerceAtLeast(1L)
@@ -1085,13 +1484,14 @@ private fun PlayerInlineSeekRow(
       Text(
         text = formatDurationMs(pos),
         style = MaterialTheme.typography.labelMedium,
-        color = Color.White.copy(alpha = 0.78f),
+        color = palette.textSecondary,
         modifier = Modifier.testTag("player_elapsed_time"),
       )
       SonvaSlimSeekBar(
         positionMs = pos,
         durationMs = dur,
         accent = accent,
+        palette = palette,
         onSeekTo = onSeekTo,
         modifier = Modifier
           .weight(1f)
@@ -1100,7 +1500,7 @@ private fun PlayerInlineSeekRow(
       Text(
         text = formatDurationMs(dur),
         style = MaterialTheme.typography.labelMedium,
-        color = Color.White.copy(alpha = 0.78f),
+        color = palette.textSecondary,
         modifier = Modifier.testTag("player_total_time"),
       )
     }
@@ -1113,6 +1513,7 @@ private fun SonvaSlimSeekBar(
   positionMs: Long,
   durationMs: Long,
   accent: Color,
+  palette: MusicPlayerPalette,
   onSeekTo: (Long) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -1131,7 +1532,7 @@ private fun SonvaSlimSeekBar(
       colors = SliderDefaults.colors(
         thumbColor = accent,
         activeTrackColor = accent,
-        inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+        inactiveTrackColor = palette.inactiveTrack,
       ),
       thumb = {
         Box(
@@ -1159,7 +1560,7 @@ private fun SonvaSlimSeekBar(
                 .size(if (isInteracting) 12.dp else 10.dp)
                 .clip(CircleShape)
                 .background(lerp(accent, Color.White, 0.18f))
-                .border(0.75.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                .border(0.75.dp, palette.thumbBorder, CircleShape),
             )
           }
         }
@@ -1178,14 +1579,12 @@ private fun SonvaSlimSeekBar(
         ) {
           val trackH = size.height
           val corner = CornerRadius(trackH / 2f, trackH / 2f)
-          // Quiet, translucent remaining track
           drawRoundRect(
-            color = Color.White.copy(alpha = 0.16f),
+            color = palette.inactiveTrack,
             topLeft = Offset.Zero,
             size = Size(size.width, trackH),
             cornerRadius = corner,
           )
-          // Elapsed track preserving accent gradient
           val activeW = (size.width * activeFraction).coerceIn(0f, size.width)
           if (activeW > 0f) {
             drawRoundRect(
@@ -1218,6 +1617,7 @@ private fun PlayerTransportControls(
   shuffleMode: Boolean,
   repeatMode: Int,
   accent: Color,
+  palette: MusicPlayerPalette,
   onToggleShuffle: () -> Unit,
   onPrevious: () -> Unit,
   onPlayPause: () -> Unit,
@@ -1231,22 +1631,26 @@ private fun PlayerTransportControls(
   ) {
     IconButton(
       onClick = onToggleShuffle,
-      modifier = Modifier.size(48.dp).testTag("player_shuffle_button"),
+      modifier = Modifier
+        .size(48.dp)
+        .testTag("player_shuffle_button"),
     ) {
       Icon(
         Icons.Rounded.Shuffle,
         contentDescription = stringResource(R.string.cd_shuffle),
-        tint = if (shuffleMode) accent else Color.White.copy(alpha = 0.7f),
+        tint = if (shuffleMode) accent else palette.textSecondary,
       )
     }
     IconButton(
       onClick = onPrevious,
-      modifier = Modifier.size(54.dp).testTag("player_prev_button"),
+      modifier = Modifier
+        .size(54.dp)
+        .testTag("player_prev_button"),
     ) {
       Icon(
         Icons.Rounded.SkipPrevious,
         contentDescription = stringResource(R.string.cd_previous),
-        tint = Color.White,
+        tint = palette.textPrimary,
         modifier = Modifier.size(34.dp),
       )
     }
@@ -1260,23 +1664,27 @@ private fun PlayerTransportControls(
     )
     IconButton(
       onClick = onNext,
-      modifier = Modifier.size(54.dp).testTag("player_next_button"),
+      modifier = Modifier
+        .size(54.dp)
+        .testTag("player_next_button"),
     ) {
       Icon(
         Icons.Rounded.SkipNext,
         contentDescription = stringResource(R.string.cd_next),
-        tint = Color.White,
+        tint = palette.textPrimary,
         modifier = Modifier.size(34.dp),
       )
     }
     IconButton(
       onClick = onCycleRepeat,
-      modifier = Modifier.size(48.dp).testTag("player_repeat_button"),
+      modifier = Modifier
+        .size(48.dp)
+        .testTag("player_repeat_button"),
     ) {
       Icon(
         imageVector = if (repeatMode == 1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
         contentDescription = stringResource(R.string.cd_repeat),
-        tint = if (repeatMode > 0) accent else Color.White.copy(alpha = 0.7f),
+        tint = if (repeatMode > 0) accent else palette.textSecondary,
       )
     }
   }
@@ -1292,7 +1700,9 @@ private fun DockIcon(
 ) {
   IconButton(
     onClick = onClick,
-    modifier = Modifier.size(52.dp).testTag(tag),
+    modifier = Modifier
+      .size(52.dp)
+      .testTag(tag),
   ) {
     Icon(icon, contentDescription = cd, tint = tint, modifier = Modifier.size(26.dp))
   }
@@ -1322,4 +1732,3 @@ internal fun computeGoldDividerGeometry(
     midY = midY,
   )
 }
-

@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.media.MediaStoreRepository
@@ -8,9 +9,11 @@ import com.example.data.model.AmbiguousVideoMatch
 import com.example.data.model.AppLanguage
 import com.example.data.model.AudioTrack
 import com.example.data.model.BackgroundSettings
+import com.example.data.model.CacheStorageStats
 import com.example.data.model.HiddenVaultLockState
 import com.example.data.model.LibraryPreparationState
 import com.example.data.model.NotificationSettings
+import com.example.data.model.PlaybackBehaviorSettings
 import com.example.data.model.PlaylistSummary
 import com.example.data.model.SonvaThemeMode
 import com.example.data.model.TrackSortOrder
@@ -46,8 +49,26 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     scope = viewModelScope,
   )
 
-  private val _audioTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
-  val audioTracks: StateFlow<List<AudioTrack>> = _audioTracks.asStateFlow()
+  private val _rawAudioTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
+
+  val minAudioDurationSec: StateFlow<Int> = prefs.minAudioDurationSecFlow
+    .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+  val profileAvatarPath: StateFlow<String?> = prefs.profileAvatarPathFlow
+    .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+  val playbackBehavior: StateFlow<PlaybackBehaviorSettings> = prefs.playbackBehaviorFlow
+    .stateIn(viewModelScope, SharingStarted.Eagerly, PlaybackBehaviorSettings())
+
+  private val _cacheStats = MutableStateFlow(CacheStorageStats())
+  val cacheStats: StateFlow<CacheStorageStats> = _cacheStats.asStateFlow()
+
+  val audioTracks: StateFlow<List<AudioTrack>> = combine(
+    _rawAudioTracks,
+    minAudioDurationSec,
+  ) { tracks, minSec ->
+    if (minSec <= 0) tracks else tracks.filter { it.durationMs >= minSec * 1000L }
+  }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
   private val _prepState = MutableStateFlow(LibraryPreparationState(isPreparing = true))
   val prepState: StateFlow<LibraryPreparationState> = _prepState.asStateFlow()
@@ -111,7 +132,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
   }
 
   val filteredSortedTracks: StateFlow<List<AudioTrack>> = combine(
-    _audioTracks,
+    audioTracks,
     _audioQuery,
     _sortOrder,
     savedTracksOrder,
@@ -144,7 +165,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
   val selectedHiddenUris: StateFlow<Set<String>> = videoController.selectedHiddenUris
   val vaultLockState: StateFlow<HiddenVaultLockState> = videoController.vaultLockState
 
-  val artistsGrouped: StateFlow<List<Pair<String, List<AudioTrack>>>> = combine(_audioTracks) { arr ->
+  val artistsGrouped: StateFlow<List<Pair<String, List<AudioTrack>>>> = combine(audioTracks) { arr ->
     val list = arr[0]
     list.groupBy { it.displayArtist }
       .toList()
@@ -152,7 +173,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   val customPlaylists: StateFlow<List<PlaylistSummary>> = combine(
-    _audioTracks,
+    _rawAudioTracks,
     customPlaylistsMap,
   ) { tracks, map ->
     val byId = tracks.associateBy { it.id }
@@ -170,7 +191,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
       _startupDecision.value = prefs.resolveAndMarkStartupState()
       MediaEngineHolder.ensureServiceStarted(ctx)
       val cachedAudio = MediaStoreRepository.loadCachedAudio(ctx)
-      if (cachedAudio.isNotEmpty()) _audioTracks.value = cachedAudio
+      if (cachedAudio.isNotEmpty()) _rawAudioTracks.value = cachedAudio
       videoController.loadCachedAndReconcile()
       refreshMediaPermissionStatus()
       if (_hasMediaPermissions.value || MediaStoreRepository.hasVideoPermission(ctx)) {
@@ -182,6 +203,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
           videoCount = videoController.displayedVideos.value.size,
         )
       }
+      refreshCacheStats()
     }
 
     viewModelScope.launch {
@@ -211,6 +233,12 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     }
 
     viewModelScope.launch {
+      prefs.playbackBehaviorFlow.collect { behavior ->
+        MediaEngineHolder.applyPlaybackBehavior(behavior)
+      }
+    }
+
+    viewModelScope.launch {
       savedTracksOrder.collect { saved ->
         orderCoordinator.onSavedOrderObserved(saved)
       }
@@ -226,11 +254,12 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
   private suspend fun scanAudioOnly() {
     if (!MediaStoreRepository.hasAudioPermission(ctx)) return
     val scannedAudio = MediaStoreRepository.scanAudio(ctx)
-    _audioTracks.value = scannedAudio
+    _rawAudioTracks.value = scannedAudio
     _prepState.value = _prepState.value.copy(
       isPreparing = false,
       audioCount = scannedAudio.size,
     )
+    _cacheStats.value = prefs.computeCacheStats()
     NewAudioNotificationHelper.syncAndNotifyIfNeeded(ctx, scannedAudio)
   }
 
@@ -245,9 +274,9 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
         return@launch
       }
       _prepState.value = _prepState.value.copy(isPreparing = true)
-      val scannedAudio = if (hasAudio) MediaStoreRepository.scanAudio(ctx) else _audioTracks.value
+      val scannedAudio = if (hasAudio) MediaStoreRepository.scanAudio(ctx) else _rawAudioTracks.value
       if (hasAudio) {
-        _audioTracks.value = scannedAudio
+        _rawAudioTracks.value = scannedAudio
         NewAudioNotificationHelper.syncAndNotifyIfNeeded(ctx, scannedAudio)
       }
       if (hasVideo) {
@@ -258,6 +287,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
         audioCount = scannedAudio.size,
         videoCount = videoController.displayedVideos.value.size + videoController.rawHiddenVideos.value.size,
       )
+      _cacheStats.value = prefs.computeCacheStats()
     }
   }
 
@@ -352,7 +382,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
   fun updateOptimisticOrder(orderedIds: List<String>): Boolean =
     orderCoordinator.updateOptimisticOrder(
       orderedIds = orderedIds,
-      tracks = _audioTracks.value,
+      tracks = audioTracks.value,
       sortOrder = _sortOrder.value,
       query = _audioQuery.value,
     )
@@ -362,7 +392,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
       fromIndex = fromIndex,
       toIndex = toIndex,
       currentDisplayedTracks = filteredSortedTracks.value,
-      allTracks = _audioTracks.value,
+      allTracks = audioTracks.value,
       sortOrder = _sortOrder.value,
       query = _audioQuery.value,
     )
@@ -374,7 +404,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
   suspend fun commitCustomOrder(finalOrderedIds: List<String>): CustomOrderCommitResult =
     orderCoordinator.commitCustomOrder(
       finalOrderedIds = finalOrderedIds,
-      tracksProvider = { _audioTracks.value },
+      tracksProvider = { audioTracks.value },
       sortOrderProvider = { _sortOrder.value },
       queryProvider = { _audioQuery.value },
       savedOrderProvider = { savedTracksOrder.value },
@@ -393,8 +423,50 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     }
   }
 
+  fun refreshCacheStats() {
+    viewModelScope.launch {
+      _cacheStats.value = prefs.computeCacheStats()
+    }
+  }
+
+  fun clearAppCache(onCompleted: () -> Unit = {}) {
+    viewModelScope.launch {
+      _cacheStats.value = prefs.clearAppCache()
+      onCompleted()
+    }
+  }
+
+  fun setMinAudioDurationSec(seconds: Int) {
+    viewModelScope.launch {
+      prefs.setMinAudioDurationSec(seconds)
+    }
+  }
+
+  fun saveProfileAvatar(uri: Uri?) {
+    viewModelScope.launch {
+      prefs.saveProfileAvatar(uri)
+    }
+  }
+
+  fun removeProfileAvatar() {
+    viewModelScope.launch {
+      prefs.removeProfileAvatar()
+    }
+  }
+
+  fun savePlaybackBehavior(settings: PlaybackBehaviorSettings) {
+    MediaEngineHolder.applyPlaybackBehavior(settings)
+    viewModelScope.launch {
+      prefs.savePlaybackBehavior(settings)
+    }
+  }
+
+  suspend fun exportFullAppBackupJson(): String = prefs.exportFullAppBackupJson()
+
+  suspend fun importFullAppBackupJson(rawJson: String): Boolean = prefs.importFullAppBackupJson(rawJson)
+
   fun findTrackById(trackId: String): AudioTrack? {
-    return _audioTracks.value.firstOrNull { it.id == trackId }
+    return _rawAudioTracks.value.firstOrNull { it.id == trackId }
       ?: MediaEngineHolder.playbackState.value.queue.firstOrNull { it.id == trackId }
   }
 
@@ -407,19 +479,19 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
 
   fun favoriteTracks(): List<AudioTrack> {
     val favs = favoriteIds.value
-    return _audioTracks.value.filter { favs.contains(it.id) }
+    return _rawAudioTracks.value.filter { favs.contains(it.id) }
   }
 
   fun mostPlayedTracks(): List<AudioTrack> {
     val counts = playCounts.value
-    return _audioTracks.value
+    return _rawAudioTracks.value
       .filter { (counts[it.id] ?: 0) > 0 }
       .sortedByDescending { counts[it.id] ?: 0 }
   }
 
   fun recentlyPlayedTracks(): List<AudioTrack> {
     val recent = lastPlayedAt.value
-    return _audioTracks.value
+    return _rawAudioTracks.value
       .filter { (recent[it.id] ?: 0L) > 0L }
       .sortedByDescending { recent[it.id] ?: 0L }
   }

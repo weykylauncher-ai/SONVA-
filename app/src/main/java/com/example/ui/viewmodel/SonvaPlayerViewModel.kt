@@ -129,6 +129,11 @@ class SonvaPlayerViewModel(application: Application) : AndroidViewModel(applicat
     MediaEngineHolder.jumpToQueueIndex(index)
   }
 
+  fun setPlaybackSpeed(speed: Float) = MediaEngineHolder.setPlaybackSpeed(speed)
+  fun startSleepTimerMinutes(minutes: Int) = MediaEngineHolder.startSleepTimerMinutes(minutes)
+  fun setSleepTimerEndOfTrack(enabled: Boolean) = MediaEngineHolder.setSleepTimerEndOfTrack(enabled)
+  fun cancelSleepTimer() = MediaEngineHolder.cancelSleepTimer()
+
   fun setVisualizerActive(active: Boolean) {
     MediaEngineHolder.setVisualizerActive(active)
   }
