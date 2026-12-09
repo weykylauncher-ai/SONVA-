@@ -313,6 +313,10 @@ data class SonvaStrings(
   val notifPermGrantedLabel: String get() = pro.notifPermGrantedLabel
   val notifPermMissingLabel: String get() = pro.notifPermMissingLabel
   val notifPermGrantBtn: String get() = pro.notifPermGrantBtn
+  val openAppSettingsHint: String get() = pro.openAppSettingsHint
+  val actionUnavailableMsg: String get() = pro.actionUnavailableMsg
+  val shareFailedMsg: String get() = pro.shareFailedMsg
+  val previewFailedMsg: String get() = pro.previewFailedMsg
 }
 
 @Immutable
@@ -390,6 +394,10 @@ data class SonvaProStrings(
   val notifPermGrantedLabel: String,
   val notifPermMissingLabel: String,
   val notifPermGrantBtn: String,
+  val openAppSettingsHint: String,
+  val actionUnavailableMsg: String,
+  val shareFailedMsg: String,
+  val previewFailedMsg: String,
 )
 
 val ArabicSonvaStrings = SonvaStrings(
@@ -674,7 +682,7 @@ val ArabicSonvaStrings = SonvaStrings(
     settingsClearCacheBtn = "تنظيف",
     settingsCacheClearedMsg = "تم تنظيف الذاكرة المؤقتة",
     settingsEqShortcutTitle = "معادل الصوت والمؤثرات",
-    settingsEqShortcutSubtitle = "10 نطاقات • صدى • معالج Pegel",
+    settingsEqShortcutSubtitle = "10 نطاقات • صدى • معالج سونفا SONVA",
     settingsPauseHeadsetTitle = "إيقاف عند فصل السماعة",
     settingsPauseHeadsetSubtitle = "إيقاف التشغيل تلقائياً عند قطع سماعة البلوتوث أو السلك",
     settingsRememberPosTitle = "تذكّر موضع التشغيل",
@@ -698,6 +706,10 @@ val ArabicSonvaStrings = SonvaStrings(
     notifPermGrantedLabel = "إذن إشعارات النظام مفعّل",
     notifPermMissingLabel = "يلزم منح إذن الإشعارات من النظام",
     notifPermGrantBtn = "تفعيل الإذن",
+    openAppSettingsHint = "تم رفض الصلاحية نهائياً من النظام. افتح إعدادات التطبيق لتفعيلها يدوياً.",
+    actionUnavailableMsg = "تعذر العثور على تطبيق مناسب لفتح هذا الإجراء.",
+    shareFailedMsg = "تعذر مشاركة هذا الملف على جهازك.",
+    previewFailedMsg = "تعذر تشغيل معاينة هذا المقطع.",
   ),
 )
 
@@ -983,7 +995,7 @@ val EnglishSonvaStrings = SonvaStrings(
     settingsClearCacheBtn = "Clear",
     settingsCacheClearedMsg = "App cache cleared",
     settingsEqShortcutTitle = "Pro Equalizer & DSP",
-    settingsEqShortcutSubtitle = "10-band EQ • Room Reverb • Pegel Audio",
+    settingsEqShortcutSubtitle = "10-band EQ • Room Reverb • SONVA Audio",
     settingsPauseHeadsetTitle = "Pause on Headset Disconnect",
     settingsPauseHeadsetSubtitle = "Auto-pause when wired or Bluetooth audio disconnects",
     settingsRememberPosTitle = "Remember Playback Position",
@@ -1007,6 +1019,10 @@ val EnglishSonvaStrings = SonvaStrings(
     notifPermGrantedLabel = "System notification permission granted",
     notifPermMissingLabel = "System notification permission is required",
     notifPermGrantBtn = "Grant Permission",
+    openAppSettingsHint = "Permission was permanently denied. Open App Settings to enable it.",
+    actionUnavailableMsg = "No supported app was found to open this action.",
+    shareFailedMsg = "Unable to share this file.",
+    previewFailedMsg = "Unable to preview this audio clip.",
   ),
 )
 
@@ -1293,7 +1309,7 @@ val FrenchSonvaStrings = SonvaStrings(
     settingsClearCacheBtn = "Vider",
     settingsCacheClearedMsg = "Cache vidé",
     settingsEqShortcutTitle = "Égaliseur pro & DSP",
-    settingsEqShortcutSubtitle = "10 bandes • Réverbération • Moteur Pegel",
+    settingsEqShortcutSubtitle = "10 bandes • Réverbération • Moteur SONVA",
     settingsPauseHeadsetTitle = "Pause au débranchement du casque",
     settingsPauseHeadsetSubtitle = "Mettre en pause si Bluetooth ou câble est déconnecté",
     settingsRememberPosTitle = "Mémoriser la position de lecture",
@@ -1317,6 +1333,10 @@ val FrenchSonvaStrings = SonvaStrings(
     notifPermGrantedLabel = "Autorisation de notification accordée",
     notifPermMissingLabel = "Autorisation système requise",
     notifPermGrantBtn = "Autoriser",
+    openAppSettingsHint = "L'autorisation a été refusée définitivement. Ouvrez les paramètres de l'application pour l'activer.",
+    actionUnavailableMsg = "Aucune application compatible trouvée pour cette action.",
+    shareFailedMsg = "Impossible de partager ce fichier.",
+    previewFailedMsg = "Impossible de prévisualiser cet extrait audio.",
   ),
 )
 

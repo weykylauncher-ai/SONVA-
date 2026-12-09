@@ -6,6 +6,9 @@
     <cache-path
         name="cache_files"
         path="." />
+    <cache-path
+        name="shared_apk"
+        path="shared_apk/" />
     <files-path
         name="internal_files"
         path="." />

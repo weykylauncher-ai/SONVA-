@@ -1,5 +1,9 @@
 package com.example.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -8,12 +12,15 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.example.data.model.AppLanguage
 import com.example.data.model.SonvaThemeMode
 import com.example.ui.i18n.LocalSonvaStrings
@@ -56,6 +63,12 @@ private val SonvaShapes = Shapes(
   extraLarge = RoundedCornerShape(30.dp),
 )
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findActivity()
+  else -> null
+}
+
 @Composable
 fun SonvaTheme(
   themeMode: SonvaThemeMode = SonvaThemeMode.COLORFUL,
@@ -66,6 +79,30 @@ fun SonvaTheme(
   val accent = Color(accentColorArgb.toInt())
   val onAccent = if (accent.luminance() > 0.45f) Color(0xFF0A0D14) else Color.White
   val isLight = themeMode == SonvaThemeMode.LIGHT
+  val view = LocalView.current
+
+  if (!view.isInEditMode) {
+    SideEffect {
+      val window = view.context.findActivity()?.window ?: return@SideEffect
+      val controller = WindowCompat.getInsetsController(window, view)
+      controller.isAppearanceLightStatusBars = isLight
+      controller.isAppearanceLightNavigationBars = isLight
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        window.isNavigationBarContrastEnforced = true
+      }
+      @Suppress("DEPRECATION")
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          android.graphics.Color.TRANSPARENT
+        } else if (isLight) {
+          0xE6F8FAFF.toInt()
+        } else {
+          0xCC060911.toInt()
+        }
+      }
+    }
+  }
 
   val colorScheme = if (isLight) {
     lightColorScheme(

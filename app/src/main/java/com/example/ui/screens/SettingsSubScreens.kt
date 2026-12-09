@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -42,16 +44,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,9 +71,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
 import com.example.data.model.BackgroundSettings
 import com.example.data.model.NotificationSettings
@@ -76,6 +84,8 @@ import com.example.data.model.SonvaThemeMode
 import com.example.playback.NewAudioNotificationHelper
 import com.example.ui.components.GlassAppBar
 import com.example.ui.components.GlassCard
+import com.example.ui.components.findActivity
+import com.example.ui.components.openAppDetailsSettings
 import com.example.ui.i18n.LocalSonvaStrings
 import com.example.ui.theme.LocalSonvaGlass
 import com.example.ui.theme.SonvaGlassTokens
@@ -181,15 +191,32 @@ fun BackgroundEditorScreen(
       onBackClick = onBack,
     )
 
-    Spacer(Modifier.height(6.dp))
-
-    // Large Rounded Background Preview Box (tap to pick image)
-    val previewShape = RoundedCornerShape(24.dp)
-    Box(
+    BoxWithConstraints(
       modifier = Modifier
         .weight(1f)
-        .fillMaxWidth()
-        .padding(horizontal = 20.dp)
+        .fillMaxWidth(),
+    ) {
+      val useScrollFallback = maxHeight < 440.dp
+      Column(
+        modifier = if (useScrollFallback) {
+          Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+        } else {
+          Modifier.fillMaxSize()
+        },
+      ) {
+        Spacer(Modifier.height(6.dp))
+
+        // Large Rounded Background Preview Box (tap to pick image)
+        val previewShape = RoundedCornerShape(24.dp)
+        Box(
+          modifier = Modifier
+            .then(
+              if (useScrollFallback) Modifier.height(180.dp) else Modifier.weight(1f)
+            )
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
         .clip(previewShape)
         .border(1.dp, palette.border, previewShape)
         .clickable {
@@ -413,6 +440,8 @@ fun BackgroundEditorScreen(
         )
       }
     }
+      }
+    }
   }
 }
 
@@ -427,6 +456,9 @@ fun NotificationsSettingsScreen(
   val accent = MaterialTheme.colorScheme.primary
   val palette = remember(glass.themeMode, accent) { resolveSettingsChromePalette(glass, accent) }
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val snackbarHostState = remember { SnackbarHostState() }
+  var showPermSettingsDialog by remember { mutableStateOf(false) }
 
   var notifPermissionGranted by remember {
     mutableStateOf(
@@ -440,6 +472,12 @@ fun NotificationsSettingsScreen(
     ActivityResultContracts.RequestPermission()
   ) { granted ->
     notifPermissionGranted = granted
+    if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val act = context.findActivity()
+      if (act != null && !ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.POST_NOTIFICATIONS)) {
+        showPermSettingsDialog = true
+      }
+    }
   }
 
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -448,7 +486,32 @@ fun NotificationsSettingsScreen(
       PackageManager.PERMISSION_GRANTED
   }
 
-  Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+  if (showPermSettingsDialog) {
+    AlertDialog(
+      onDismissRequest = { showPermSettingsDialog = false },
+      containerColor = palette.dialogSurface,
+      titleContentColor = palette.textPrimary,
+      textContentColor = palette.textSecondary,
+      title = { Text(strings.notificationsTitle, fontWeight = FontWeight.Bold) },
+      text = { Text(strings.openAppSettingsHint) },
+      confirmButton = {
+        TextButton(onClick = {
+          showPermSettingsDialog = false
+          context.openAppDetailsSettings(strings.actionUnavailableMsg)
+        }) {
+          Text(strings.openSettings, color = accent, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showPermSettingsDialog = false }) {
+          Text(strings.cancel, color = palette.textSecondary)
+        }
+      },
+    )
+  }
+
+  Box(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+  Column(modifier = Modifier.fillMaxSize()) {
     GlassAppBar(
       title = strings.notificationsTitle,
       showBack = true,
@@ -610,7 +673,11 @@ fun NotificationsSettingsScreen(
               putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
               addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
+            runCatching {
+              context.startActivity(intent)
+            }.onFailure {
+              scope.launch { snackbarHostState.showSnackbar(strings.actionUnavailableMsg) }
+            }
           },
           border = BorderStroke(1.dp, palette.border),
           modifier = Modifier.fillMaxWidth().height(48.dp).testTag("notif_os_settings_btn"),
@@ -621,5 +688,13 @@ fun NotificationsSettingsScreen(
 
       Spacer(Modifier.height(12.dp))
     }
+  }
+
+    SnackbarHost(
+      hostState = snackbarHostState,
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .padding(bottom = 12.dp),
+    )
   }
 }

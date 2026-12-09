@@ -73,9 +73,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -261,6 +264,17 @@ fun LyricsScreen(
   val context = LocalContext.current
   val clipboard = LocalClipboardManager.current
   val scope = rememberCoroutineScope()
+  val snackbarHostState = remember { SnackbarHostState() }
+
+  fun launchExternalIntent(intent: Intent) {
+    runCatching {
+      context.startActivity(intent)
+    }.onFailure {
+      scope.launch {
+        snackbarHostState.showSnackbar(strings.actionUnavailableMsg)
+      }
+    }
+  }
 
   var activeTab by remember { mutableIntStateOf(0) } // 0 = Lyrics, 1 = Details
   var showMoreMenu by remember { mutableStateOf(false) }
@@ -428,7 +442,7 @@ fun LyricsScreen(
                 onClick = {
                   showMoreMenu = false
                   val q = Uri.encode("${track.displayTitle} ${track.displayArtist} lyrics")
-                  context.startActivity(
+                  launchExternalIntent(
                     Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q"))
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                   )
@@ -439,7 +453,7 @@ fun LyricsScreen(
                 onClick = {
                   showMoreMenu = false
                   val q = Uri.encode("${track.displayTitle} ${track.displayArtist}")
-                  context.startActivity(
+                  launchExternalIntent(
                     Intent(Intent.ACTION_VIEW, Uri.parse("https://genius.com/search?q=$q"))
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                   )
@@ -647,7 +661,7 @@ fun LyricsScreen(
                         OutlinedButton(
                           onClick = {
                             val q = Uri.encode("${track.displayTitle} ${track.displayArtist} lyrics")
-                            context.startActivity(
+                            launchExternalIntent(
                               Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q"))
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
@@ -1083,7 +1097,7 @@ fun LyricsScreen(
                       .ifBlank { "${track.displayTitle} ${track.displayArtist}" }
                     val targetLang = if (strings.isArabic) "ar" else "en"
                     val url = "https://translate.google.com/?sl=auto&tl=$targetLang&text=${Uri.encode(allText)}"
-                    context.startActivity(
+                    launchExternalIntent(
                       Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
                   },
@@ -1155,7 +1169,7 @@ fun LyricsScreen(
                       type = "text/plain"
                       putExtra(Intent.EXTRA_TEXT, body)
                     }
-                    context.startActivity(
+                    launchExternalIntent(
                       Intent.createChooser(intent, strings.shareLyrics).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
                   },
@@ -1176,6 +1190,14 @@ fun LyricsScreen(
         }
       }
     }
+
+    SnackbarHost(
+      hostState = snackbarHostState,
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .navigationBarsPadding()
+        .padding(bottom = 12.dp),
+    )
   }
 }
 

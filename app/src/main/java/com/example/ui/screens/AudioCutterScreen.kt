@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -14,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -85,6 +91,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.media.AudioTrimActionMode
 import com.example.data.media.AudioTrimResult
@@ -95,7 +103,9 @@ import com.example.data.model.SonvaThemeMode
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.GlassCard
+import com.example.ui.components.findActivity
 import com.example.ui.components.formatDurationTenthsMs
+import com.example.ui.components.openAppDetailsSettings
 import com.example.ui.i18n.LocalSonvaStrings
 import com.example.ui.theme.LocalSonvaGlass
 import com.example.ui.theme.SonvaGlassTokens
@@ -184,6 +194,7 @@ fun AudioCutterScreen(
       modifier = Modifier
         .fillMaxSize()
         .statusBarsPadding()
+        .navigationBarsPadding()
         .testTag("cutter_screen_root_${glass.themeMode.wireName}"),
     ) {
       Row(
@@ -224,8 +235,11 @@ fun AudioCutterScreen(
   var clipTitle by remember(track.id) { mutableStateOf("${track.displayTitle} (Clip)") }
   var isSaving by remember { mutableStateOf(false) }
   var statusMessage by remember { mutableStateOf<String?>(null) }
+  var exportErrorMessage by remember(track.id) { mutableStateOf<String?>(null) }
+  var pendingTrimMode by remember(track.id) { mutableStateOf<AudioTrimActionMode?>(null) }
   var showWriteSettingsDialog by remember { mutableStateOf(false) }
   var showExportSheet by remember { mutableStateOf(false) }
+  var showStoragePermSettingsDialog by remember { mutableStateOf(false) }
 
   val fadeInMs = if (fadeInEnabled) 1500L else 0L
   val fadeOutMs = if (fadeOutEnabled) 2000L else 0L
@@ -277,7 +291,11 @@ fun AudioCutterScreen(
       confirmButton = {
         TextButton(onClick = {
           showWriteSettingsDialog = false
-          context.startActivity(AudioTrimmer.buildWriteSettingsIntent(context))
+          runCatching {
+            context.startActivity(AudioTrimmer.buildWriteSettingsIntent(context))
+          }.onFailure {
+            statusMessage = strings.actionUnavailableMsg
+          }
         }) {
           Text(strings.openSettings, color = accent, fontWeight = FontWeight.Bold)
         }
@@ -290,12 +308,37 @@ fun AudioCutterScreen(
     )
   }
 
-  fun triggerTrim(mode: AudioTrimActionMode) {
+  if (showStoragePermSettingsDialog) {
+    AlertDialog(
+      onDismissRequest = { showStoragePermSettingsDialog = false },
+      containerColor = palette.sheetBg,
+      titleContentColor = palette.primaryText,
+      textContentColor = palette.secondaryText,
+      title = { Text(strings.permissionNeededTitle, fontWeight = FontWeight.Bold) },
+      text = { Text(strings.openAppSettingsHint) },
+      confirmButton = {
+        TextButton(onClick = {
+          showStoragePermSettingsDialog = false
+          context.openAppDetailsSettings(strings.actionUnavailableMsg)
+        }) {
+          Text(strings.openSettings, color = accent, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showStoragePermSettingsDialog = false }) {
+          Text(strings.cancel, color = palette.primaryText)
+        }
+      },
+    )
+  }
+
+  fun executeTrim(mode: AudioTrimActionMode) {
     if (isSaving) return
     AudioTrimmer.stopPreview()
     previewing = false
     isSaving = true
     statusMessage = null
+    exportErrorMessage = null
     scope.launch {
       val result = AudioTrimmer.trimAndSave(
         context = context,
@@ -311,6 +354,7 @@ fun AudioCutterScreen(
       when (result) {
         is AudioTrimResult.Success -> {
           showExportSheet = false
+          exportErrorMessage = null
           if (result.requiresWriteSettingsPermission) {
             showWriteSettingsDialog = true
             statusMessage = strings.clipSavedSuccess
@@ -321,10 +365,47 @@ fun AudioCutterScreen(
           }
         }
         is AudioTrimResult.Error -> {
+          exportErrorMessage = result.message
           statusMessage = result.message
         }
       }
     }
+  }
+
+  val writePermissionLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.RequestPermission()
+  ) { granted ->
+    val queuedMode = pendingTrimMode
+    pendingTrimMode = null
+    if (queuedMode != null) {
+      if (granted || queuedMode == AudioTrimActionMode.SAVE) {
+        executeTrim(queuedMode)
+      } else {
+        val act = context.findActivity()
+        val permanentlyDenied = act != null && !ActivityCompat.shouldShowRequestPermissionRationale(
+          act,
+          Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        )
+        if (permanentlyDenied) {
+          showStoragePermSettingsDialog = true
+        } else {
+          statusMessage = strings.permissionNeededBody
+        }
+      }
+    }
+  }
+
+  fun triggerTrim(mode: AudioTrimActionMode) {
+    if (isSaving) return
+    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+      ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+      PackageManager.PERMISSION_GRANTED
+    ) {
+      pendingTrimMode = mode
+      writePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+      return
+    }
+    executeTrim(mode)
   }
 
   if (showExportSheet) {
@@ -337,6 +418,7 @@ fun AudioCutterScreen(
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .navigationBarsPadding()
           .imePadding()
           .verticalScroll(rememberScrollState())
           .padding(horizontal = 20.dp)
@@ -365,6 +447,22 @@ fun AudioCutterScreen(
           ),
           modifier = Modifier.fillMaxWidth().testTag("cutter_clip_title_input"),
         )
+
+        if (!exportErrorMessage.isNullOrBlank()) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth().testTag("cutter_export_error_banner"),
+          ) {
+            Text(
+              text = exportErrorMessage.orEmpty(),
+              color = MaterialTheme.colorScheme.error,
+              style = MaterialTheme.typography.bodySmall,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+          }
+        }
 
         if (isSaving) {
           Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
@@ -501,13 +599,14 @@ fun AudioCutterScreen(
       border = BorderStroke(1.dp, palette.cardBorder),
       modifier = Modifier
         .fillMaxWidth()
-        .weight(1f),
+        .weight(1f, fill = true)
+        .heightIn(min = 84.dp),
     ) {
-      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+      Box(modifier = Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
         if (track.albumArtUri.isNotBlank()) {
           AlbumArtImage(
             artUri = track.albumArtUri,
-            size = 196.dp,
+            size = 180.dp,
             cornerRadius = 20.dp,
           )
         } else {
@@ -515,7 +614,7 @@ fun AudioCutterScreen(
             imageVector = Icons.Rounded.GraphicEq,
             contentDescription = null,
             tint = accent.copy(alpha = 0.75f),
-            modifier = Modifier.size(72.dp),
+            modifier = Modifier.size(64.dp),
           )
         }
       }
@@ -824,6 +923,7 @@ fun AudioCutterScreen(
             AudioTrimmer.stopPreview()
             previewing = false
           } else {
+            statusMessage = null
             previewing = true
             previewCursorMs = startMs
             AudioTrimmer.startPreview(
@@ -834,6 +934,10 @@ fun AudioCutterScreen(
               scope = scope,
               onProgressMs = { previewCursorMs = it },
               onCompleted = { previewing = false },
+              onError = {
+                previewing = false
+                statusMessage = strings.previewFailedMsg
+              },
               loop = loopEnabled,
               fadeInMs = fadeInMs,
               fadeOutMs = fadeOutMs,
@@ -877,7 +981,10 @@ fun AudioCutterScreen(
         shape = RoundedCornerShape(16.dp),
         color = accent,
         border = BorderStroke(1.dp, accent),
-        onClick = { showExportSheet = true },
+        onClick = {
+          exportErrorMessage = null
+          showExportSheet = true
+        },
         modifier = Modifier
           .weight(1f)
           .height(54.dp)

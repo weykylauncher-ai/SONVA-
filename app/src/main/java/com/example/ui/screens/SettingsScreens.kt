@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -86,10 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -104,18 +99,19 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.media.AppApkShareHelper
 import com.example.data.model.AppLanguage
 import com.example.data.model.CacheStorageStats
 import com.example.data.model.HiddenVaultLockState
 import com.example.data.model.PlaybackBehaviorSettings
 import com.example.data.model.SonvaThemeMode
 import com.example.security.HiddenVaultCrypto
+import com.example.ui.components.AccentSwatchRow
 import com.example.ui.components.GlassAppBar
 import com.example.ui.components.GlassCard
 import com.example.ui.i18n.LocalSonvaStrings
 import com.example.ui.pegel.PegelWrapRow
 import com.example.ui.theme.LocalSonvaGlass
-import com.example.ui.theme.SonvaAccentPalette
 import com.example.ui.viewmodel.PinChangeResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -170,6 +166,26 @@ fun SettingsScreen(
   var showAboutDialog by remember { mutableStateOf(false) }
   var showSetupPinDialog by remember { mutableStateOf(false) }
   var showChangePinDialog by remember { mutableStateOf(false) }
+  var isPreparingApkShare by remember { mutableStateOf(false) }
+
+  fun launchApkShare() {
+    if (isPreparingApkShare) return
+    isPreparingApkShare = true
+    scope.launch {
+      val ok = runCatching {
+        val chooserIntent = AppApkShareHelper.prepareShareApkIntent(
+          context = context,
+          chooserTitle = strings.shareApp,
+          versionName = BuildConfig.VERSION_NAME,
+        )
+        context.startActivity(chooserIntent)
+      }.isSuccess
+      isPreparingApkShare = false
+      if (!ok) {
+        snackbarHostState.showSnackbar(strings.settingsBackupErrorMsg)
+      }
+    }
+  }
 
   val avatarPickerLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.PickVisualMedia()
@@ -363,8 +379,8 @@ fun SettingsScreen(
       confirmButton = {
         TextButton(
           onClick = {
-            shareSonvaApp(context, strings.shareApp)
             showAboutDialog = false
+            launchApkShare()
           },
         ) { Text(strings.shareApp, color = accent, fontWeight = FontWeight.Bold) }
       },
@@ -570,9 +586,11 @@ fun SettingsScreen(
               shape = RoundedCornerShape(18.dp),
               color = palette.innerPillFill,
               border = BorderStroke(1.dp, palette.border),
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_colors_card"),
             ) {
-              Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+              Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                   Icon(Icons.Rounded.Palette, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
                   Spacer(Modifier.width(10.dp))
@@ -583,36 +601,14 @@ fun SettingsScreen(
                     color = palette.textPrimary,
                   )
                 }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceEvenly,
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  SonvaAccentPalette.forEach { color ->
-                    val argb = color.toArgb().toLong() and 0xFFFFFFFFL
-                    val selected = (argb and 0xFFFFFFFFL) == (accentColorArgb and 0xFFFFFFFFL)
-                    val checkTint = if (color.luminance() > 0.52f) Color(0xFF0F172A) else Color.White
-                    Box(
-                      modifier = Modifier
-                        .size(44.dp)
-                        .then(
-                          if (selected) Modifier.shadow(10.dp, CircleShape, ambientColor = color, spotColor = color)
-                          else Modifier
-                        )
-                        .clip(CircleShape)
-                        .background(color)
-                        .border(if (selected) 3.dp else 0.dp, checkTint, CircleShape)
-                        .clickable { onSelectAccentColor(argb) }
-                        .testTag("settings_accent_$argb"),
-                      contentAlignment = Alignment.Center,
-                    ) {
-                      if (selected) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, tint = checkTint, modifier = Modifier.size(20.dp))
-                      }
-                    }
-                  }
-                }
+                Spacer(Modifier.height(10.dp))
+                AccentSwatchRow(
+                  selectedAccentArgb = accentColorArgb,
+                  onSelectAccent = onSelectAccentColor,
+                  tagPrefix = "settings_accent_",
+                  ringBorderColor = palette.border,
+                  modifier = Modifier.testTag("settings_accent_row"),
+                )
               }
             }
 
@@ -1007,10 +1003,11 @@ fun SettingsScreen(
             SettingsRowItem(
               icon = Icons.Rounded.Share,
               title = strings.shareApp,
-              subtitle = "SONVA",
+              subtitle = "SONVA • APK",
               palette = palette,
               testTag = "settings_share_app_tile",
-              onClick = { shareSonvaApp(context, strings.shareApp) },
+              isBusy = isPreparingApkShare,
+              onClick = { launchApkShare() },
             )
 
             HorizontalDivider(color = palette.border.copy(alpha = 0.55f))
@@ -1094,6 +1091,7 @@ private fun SettingsRowItem(
   subtitle: String,
   palette: SettingsChromePalette,
   testTag: String,
+  isBusy: Boolean = false,
   onClick: () -> Unit,
 ) {
   val accent = MaterialTheme.colorScheme.primary
@@ -1101,7 +1099,7 @@ private fun SettingsRowItem(
     modifier = Modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(14.dp))
-      .clickable(onClick = onClick)
+      .clickable(enabled = !isBusy, onClick = onClick)
       .padding(vertical = 8.dp, horizontal = 4.dp)
       .testTag(testTag),
     verticalAlignment = Alignment.CenterVertically,
@@ -1112,11 +1110,19 @@ private fun SettingsRowItem(
       Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
       Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
     }
-    Icon(
-      imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-      contentDescription = null,
-      tint = palette.textSecondary,
-    )
+    if (isBusy) {
+      CircularProgressIndicator(
+        color = accent,
+        strokeWidth = 2.dp,
+        modifier = Modifier.size(18.dp),
+      )
+    } else {
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+        contentDescription = null,
+        tint = palette.textSecondary,
+      )
+    }
   }
 }
 
@@ -1196,15 +1202,5 @@ private fun SetupVaultPinDialog(
         Text(strings.cancel, color = palette.textSecondary)
       }
     },
-  )
-}
-
-private fun shareSonvaApp(context: Context, title: String) {
-  val intent = Intent(Intent.ACTION_SEND).apply {
-    type = "text/plain"
-    putExtra(Intent.EXTRA_TEXT, "Sonva Audio Player (${context.packageName})")
-  }
-  context.startActivity(
-    Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
   )
 }

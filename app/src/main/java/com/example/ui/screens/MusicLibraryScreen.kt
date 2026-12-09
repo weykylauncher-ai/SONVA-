@@ -200,7 +200,7 @@ fun MusicLibraryScreen(
       onOpenLyrics = { onOpenLyrics(selected.id) },
       onOpenEqualizer = onOpenEqualizer,
       onOpenCutter = { onOpenCutter(selected.id) },
-      onShare = { shareAudioTrack(context, selected) },
+      onShare = { shareAudioTrack(context, selected, strings.shareFailedMsg) },
     )
   }
 

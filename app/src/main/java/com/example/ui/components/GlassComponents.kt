@@ -1,10 +1,14 @@
 package com.example.ui.components
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -20,10 +24,12 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -32,6 +38,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,8 +46,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -80,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -96,6 +106,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -122,6 +133,7 @@ import com.example.data.model.AudioTrack
 import com.example.data.model.SonvaThemeMode
 import com.example.ui.i18n.LocalSonvaStrings
 import com.example.ui.theme.LocalSonvaGlass
+import com.example.ui.theme.SonvaAccentPalette
 import com.example.ui.theme.SonvaGlassTokens
 import java.io.File
 import java.util.Locale
@@ -410,6 +422,108 @@ fun GlassCard(
 }
 
 @Composable
+fun AccentSwatchRow(
+  selectedAccentArgb: Long,
+  onSelectAccent: (Long) -> Unit,
+  modifier: Modifier = Modifier,
+  colors: List<Color> = SonvaAccentPalette,
+  tagPrefix: String = "accent_swatch_",
+  useSignedIntTag: Boolean = false,
+  ringBorderColor: Color? = null,
+) {
+  BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+    val count = colors.size.coerceAtLeast(1)
+    val horizontalInset = 4.dp
+    val availableWidth = (maxWidth - horizontalInset * 2).coerceAtLeast(0.dp)
+    val minGap = 4.dp
+    val minFittingSlot = 34.dp
+    val maxSlot = 48.dp
+    val requiredMinWidth = minFittingSlot * count + minGap * (count - 1).coerceAtLeast(0)
+    val fitsInSingleView = availableWidth >= requiredMinWidth
+
+    val slotWidth = if (fitsInSingleView) {
+      ((availableWidth - minGap * (count - 1).coerceAtLeast(0)) / count).coerceIn(minFittingSlot, maxSlot)
+    } else {
+      42.dp
+    }
+    val selectedCircle = if (fitsInSingleView) {
+      (slotWidth - 4.dp).coerceIn(30.dp, 40.dp)
+    } else {
+      36.dp
+    }
+    val unselectedCircle = if (fitsInSingleView) {
+      (selectedCircle - 4.dp).coerceIn(26.dp, 34.dp)
+    } else {
+      32.dp
+    }
+    val scrollGap = 8.dp
+    val defaultRingColor = ringBorderColor ?: Color.White.copy(alpha = 0.28f)
+
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .then(if (fitsInSingleView) Modifier.width(maxWidth) else Modifier)
+        .padding(horizontal = horizontalInset, vertical = 4.dp),
+      horizontalArrangement = if (fitsInSingleView) {
+        Arrangement.SpaceBetween
+      } else {
+        Arrangement.spacedBy(scrollGap)
+      },
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      colors.forEach { color ->
+        val argb = color.toArgb().toLong() and 0xFFFFFFFFL
+        val selected = (argb and 0xFFFFFFFFL) == (selectedAccentArgb and 0xFFFFFFFFL)
+        val checkTint = if (color.luminance() > 0.52f) Color(0xFF0F172A) else Color.White
+        val tagId = if (useSignedIntTag) color.toArgb().toString() else argb.toString()
+
+        Box(
+          modifier = Modifier
+            .width(slotWidth)
+            .height(48.dp)
+            .clickable(
+              role = Role.RadioButton,
+              onClick = { onSelectAccent(argb) },
+            )
+            .testTag("$tagPrefix$tagId"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(
+            modifier = Modifier
+              .size(if (selected) selectedCircle else unselectedCircle)
+              .then(
+                if (selected) {
+                  Modifier.shadow(10.dp, CircleShape, ambientColor = color, spotColor = color)
+                } else {
+                  Modifier
+                }
+              )
+              .clip(CircleShape)
+              .background(color)
+              .border(
+                width = if (selected) 2.5.dp else 1.dp,
+                color = if (selected) checkTint else defaultRingColor,
+                shape = CircleShape,
+              ),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (selected) {
+              Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = checkTint,
+                modifier = Modifier.size((selectedCircle.value * 0.48f).dp),
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 fun SonvaBrandHeader(
   subtitle: String,
   modifier: Modifier = Modifier,
@@ -693,6 +807,8 @@ fun SongActionsBottomSheet(
     Column(
       modifier = Modifier
         .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .navigationBarsPadding()
         .padding(horizontal = 20.dp)
         .padding(bottom = 26.dp),
     ) {
@@ -1117,8 +1233,33 @@ fun formatDurationTenthsMs(ms: Long): String {
   return "${formatDurationMs(safeMs)}.$tenths"
 }
 
-fun shareAudioTrack(context: Context, track: AudioTrack) {
-  runCatching {
+tailrec fun Context.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findActivity()
+  else -> null
+}
+
+fun Context.openAppDetailsSettings(errorMessage: String? = null): Boolean {
+  val ok = runCatching {
+    startActivity(
+      Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", packageName, null),
+      ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+  }.isSuccess
+  if (!ok && !errorMessage.isNullOrBlank()) {
+    Toast.makeText(this, errorMessage, Toast.LENGTH_SHORT).show()
+  }
+  return ok
+}
+
+fun shareAudioTrack(
+  context: Context,
+  track: AudioTrack,
+  errorMessage: String? = null,
+): Boolean {
+  val ok = runCatching {
     val file = track.path?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
     val shareUri = if (file != null) {
       FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -1134,11 +1275,21 @@ fun shareAudioTrack(context: Context, track: AudioTrack) {
     context.startActivity(
       Intent.createChooser(intent, track.displayTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     )
+  }.isSuccess
+  if (!ok && !errorMessage.isNullOrBlank()) {
+    Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
   }
+  return ok
 }
 
-fun shareVideoItem(context: Context, uriString: String, title: String, path: String?) {
-  runCatching {
+fun shareVideoItem(
+  context: Context,
+  uriString: String,
+  title: String,
+  path: String?,
+  errorMessage: String? = null,
+): Boolean {
+  val ok = runCatching {
     val file = path?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
     val shareUri = if (file != null) {
       FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -1154,7 +1305,11 @@ fun shareVideoItem(context: Context, uriString: String, title: String, path: Str
     context.startActivity(
       Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     )
+  }.isSuccess
+  if (!ok && !errorMessage.isNullOrBlank()) {
+    Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
   }
+  return ok
 }
 
 private fun createGrainImageShader(sizePx: Int, alpha: Int): Shader {

@@ -49,6 +49,7 @@ import com.example.playback.pegel.ChainStatus
 import com.example.playback.pegel.ReverbRoom
 import com.example.playback.pegel.SoundState
 import com.example.playback.pegel.Target
+import com.example.ui.i18n.EnglishSonvaStrings
 import com.example.ui.pegel.bandLabel
 import com.example.ui.pegel.profiles.PegelProfilesViewModel
 import com.example.ui.pegel.sound.PegelSoundViewModel
@@ -207,10 +208,8 @@ class SonvaAudioIntegrationTest {
           visualizerNeedsMic = false,
           visualizerStyle = vizStyle,
           micGranted = true,
-          dynamicColor = false,
           profilesVm = profilesVm,
           onBack = {},
-          onOpenAppSettings = {},
           onOpenFullPlayer = {},
           onMiniPlayPause = {},
           onMiniNext = {},
@@ -332,10 +331,8 @@ class SonvaAudioIntegrationTest {
           visualizerNeedsMic = false,
           visualizerStyle = VisualizerStyle.LED_MATRIX,
           micGranted = true,
-          dynamicColor = false,
           profilesVm = profilesVm,
           onBack = {},
-          onOpenAppSettings = {},
           onOpenFullPlayer = {},
           onMiniPlayPause = {},
           onMiniNext = {},
@@ -474,10 +471,8 @@ class SonvaAudioIntegrationTest {
             visualizerNeedsMic = false,
             visualizerStyle = VisualizerStyle.LED_MATRIX,
             micGranted = true,
-            dynamicColor = false,
             profilesVm = profilesVm,
             onBack = { backClicks++ },
-            onOpenAppSettings = { openedAppSettings++ },
             onOpenFullPlayer = { openedPlayer++ },
             onMiniPlayPause = { playPauseClicks++ },
             onMiniNext = { nextClicks++ },
@@ -534,7 +529,7 @@ class SonvaAudioIntegrationTest {
     composeRule.onNodeWithTag("sonva_subpanel_back_btn").performClick()
     composeRule.waitForIdle()
 
-    // 2) Pegel Audio Settings sub-panel shows master switch and hides duplicate standalone theme selector
+    // 2) Audio Settings sub-panel shows master switch and hides duplicate standalone theme selector & obsolete showReverb/showBalance toggles
     composeRule.onNodeWithTag("sonva_drawer_menu_button").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sonva_drawer_pegel_audio_settings").performClick()
@@ -542,6 +537,8 @@ class SonvaAudioIntegrationTest {
     composeRule.onNodeWithTag("sonva_subpanel_pegel_audio_settings").assertIsDisplayed()
     composeRule.onNodeWithTag("pegel_settings_master_switch").performScrollTo().assertIsDisplayed()
     composeRule.onAllNodesWithTag("pegel_theme_mode_dark").assertCountEquals(0)
+    composeRule.onAllNodesWithTag("pegel_setting_show_reverb").assertCountEquals(0)
+    composeRule.onAllNodesWithTag("pegel_setting_show_balance").assertCountEquals(0)
     composeRule.onNodeWithTag("sonva_subpanel_back_btn").performClick()
     composeRule.waitForIdle()
 
@@ -555,17 +552,19 @@ class SonvaAudioIntegrationTest {
     composeRule.onNodeWithTag("sonva_subpanel_back_btn").performClick()
     composeRule.waitForIdle()
 
-    // 4) Help & About sub-panel
+    // 4) Help & About sub-panel uses unified SONVA identity without Pegel author/donate links
     composeRule.onNodeWithTag("sonva_drawer_menu_button").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sonva_drawer_help_about").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sonva_subpanel_help_about").assertIsDisplayed()
+    composeRule.onNodeWithText(EnglishSonvaStrings.aboutSonva).assertIsDisplayed()
+    composeRule.onNodeWithText("Martin Pfeffer", substring = true).assertDoesNotExist()
+    composeRule.onNodeWithText("PayPal", substring = true).assertDoesNotExist()
     composeRule.onNodeWithTag("sonva_subpanel_back_btn").performClick()
     composeRule.waitForIdle()
 
     // Back button fires onBack
-    assertEquals(0, openedAppSettings)
     composeRule.onNodeWithTag("sonva_audio_back_button").performClick()
     assertEquals(1, backClicks)
   }
@@ -712,10 +711,8 @@ class SonvaAudioIntegrationTest {
           visualizerNeedsMic = false,
           visualizerStyle = VisualizerStyle.LED_MATRIX,
           micGranted = true,
-          dynamicColor = false,
           profilesVm = profilesVm,
           onBack = {},
-          onOpenAppSettings = {},
           onOpenFullPlayer = {},
           onMiniPlayPause = {},
           onMiniNext = {},

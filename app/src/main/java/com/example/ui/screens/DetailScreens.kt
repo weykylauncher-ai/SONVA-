@@ -6,12 +6,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,7 +97,7 @@ fun ArtistDetailScreen(
       onOpenLyrics = { onOpenLyrics(selected.id) },
       onOpenEqualizer = onOpenEqualizer,
       onOpenCutter = { onOpenCutter(selected.id) },
-      onShare = { shareAudioTrack(context, selected) },
+      onShare = { shareAudioTrack(context, selected, strings.shareFailedMsg) },
     )
   }
 
@@ -106,7 +113,15 @@ fun ArtistDetailScreen(
     )
   }
 
-  Column(modifier = Modifier.fillMaxSize()) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .windowInsetsPadding(
+        WindowInsets.navigationBars
+          .union(WindowInsets.displayCutout)
+          .only(WindowInsetsSides.Horizontal)
+      ),
+  ) {
     GlassAppBar(
       title = artistName,
       subtitle = "${tracks.size} ${strings.tracksCountLabel}",
@@ -216,6 +231,9 @@ fun PlaylistDetailScreen(
   onMiniNext: () -> Unit,
   onMiniPrevious: () -> Unit,
   onPlayNext: (AudioTrack) -> Unit = {},
+  customPlaylistNames: List<String> = emptyList(),
+  onAddTrackToPlaylist: (String, String) -> Unit = { _, _ -> },
+  onCreatePlaylist: (String) -> Unit = {},
 ) {
   val strings = LocalSonvaStrings.current
   val glass = LocalSonvaGlass.current
@@ -230,6 +248,7 @@ fun PlaylistDetailScreen(
   }
 
   var actionTrack by remember { mutableStateOf<AudioTrack?>(null) }
+  var addPlaylistTrack by remember { mutableStateOf<AudioTrack?>(null) }
 
   actionTrack?.let { selected ->
     SongActionsBottomSheet(
@@ -242,15 +261,35 @@ fun PlaylistDetailScreen(
       },
       onPlayNext = { onPlayNext(selected) },
       onToggleFavorite = { onToggleFavorite(selected.id) },
-      onAddToPlaylist = {},
+      onAddToPlaylist = { addPlaylistTrack = selected },
       onOpenLyrics = { onOpenLyrics(selected.id) },
       onOpenEqualizer = onOpenEqualizer,
       onOpenCutter = { onOpenCutter(selected.id) },
-      onShare = { shareAudioTrack(context, selected) },
+      onShare = { shareAudioTrack(context, selected, strings.shareFailedMsg) },
     )
   }
 
-  Column(modifier = Modifier.fillMaxSize()) {
+  addPlaylistTrack?.let { selected ->
+    AddToPlaylistDialog(
+      playlistNames = customPlaylistNames,
+      onDismiss = { addPlaylistTrack = null },
+      onSelectPlaylist = { onAddTrackToPlaylist(it, selected.id) },
+      onCreateNewPlaylist = { name ->
+        onCreatePlaylist(name)
+        onAddTrackToPlaylist(name, selected.id)
+      },
+    )
+  }
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .windowInsetsPadding(
+        WindowInsets.navigationBars
+          .union(WindowInsets.displayCutout)
+          .only(WindowInsetsSides.Horizontal)
+      ),
+  ) {
     GlassAppBar(
       title = displayTitle,
       subtitle = "${tracks.size} ${strings.tracksCountLabel}",

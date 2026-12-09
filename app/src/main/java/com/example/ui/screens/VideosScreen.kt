@@ -440,7 +440,7 @@ fun VideoLibraryCollectionContent(
                   onVideoClick(video)
                 }
               },
-              onShare = { shareVideoItem(context, video.uri, video.displayTitle, video.path) },
+              onShare = { shareVideoItem(context, video.uri, video.displayTitle, video.path, strings.shareFailedMsg) },
               onSharePositioned = { coords ->
                 dragState.updateExcludedControlBounds(video.identityKey, coords)
               },
@@ -557,7 +557,7 @@ fun VideoLibraryCollectionContent(
                   onVideoClick(video)
                 }
               },
-              onShare = { shareVideoItem(context, video.uri, video.displayTitle, video.path) },
+              onShare = { shareVideoItem(context, video.uri, video.displayTitle, video.path, strings.shareFailedMsg) },
               onSharePositioned = { coords ->
                 dragState.updateExcludedControlBounds(video.identityKey, coords)
               },

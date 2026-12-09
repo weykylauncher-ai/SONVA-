@@ -675,10 +675,13 @@ class MusicPlayerRobolectricTest {
 
   @Test
   @Config(qualifiers = "w840dp-h411dp")
-  fun `landscape Play Pause button uses unified 3D concave spec adapted to 50dp and leaves landscape free of portrait playlist dialog`() {
+  fun `landscape Play Pause button uses unified 3D concave spec adapted to 50dp and displays player action controls`() {
     var playing by mutableStateOf(false)
     var nextClicks = 0
     var prevClicks = 0
+    var eqClicks = 0
+    var cutterClicks = 0
+    var closeClicks = 0
     val tracks = sampleTracks()
 
     composeRule.setContent {
@@ -694,7 +697,7 @@ class MusicPlayerRobolectricTest {
           ),
           lyricsState = sampleLyrics(),
           customPlaylistNames = listOf("Chill"),
-          onClose = {},
+          onClose = { closeClicks++ },
           onPlayPause = { playing = !playing },
           onNext = { nextClicks++ },
           onPrevious = { prevClicks++ },
@@ -706,15 +709,31 @@ class MusicPlayerRobolectricTest {
           onAddTrackToPlaylist = { _, _ -> },
           onCreatePlaylist = {},
           onOpenLyrics = {},
-          onOpenEqualizer = {},
-          onOpenCutter = {},
+          onOpenEqualizer = { eqClicks++ },
+          onOpenCutter = { cutterClicks++ },
         )
       }
     }
 
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("player_playlist_add_button").assertDoesNotExist()
-    composeRule.onNodeWithTag("add_to_playlist_dialog").assertDoesNotExist()
+    composeRule.onNodeWithTag("player_close_button").assertIsDisplayed()
+    composeRule.onNodeWithTag("player_options_pill").assertIsDisplayed()
+    composeRule.onNodeWithTag("player_playlist_add_button").assertIsDisplayed()
+    composeRule.onNodeWithTag("player_dock_eq_button").assertIsDisplayed()
+    composeRule.onNodeWithTag("player_dock_cutter_button").assertIsDisplayed()
+
+    composeRule.onNodeWithTag("player_dock_eq_button").performClick()
+    composeRule.onNodeWithTag("player_dock_cutter_button").performClick()
+    composeRule.onNodeWithTag("player_close_button").performClick()
+    assertEquals(1, eqClicks)
+    assertEquals(1, cutterClicks)
+    assertEquals(1, closeClicks)
+
+    composeRule.onNodeWithTag("player_playlist_add_button").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("add_to_playlist_dialog").assertIsDisplayed()
+    composeRule.onNodeWithText("Cancel").performClick()
+    composeRule.waitForIdle()
 
     val landscapeNode = composeRule.onNodeWithTag("player_play_pause_button").fetchSemanticsNode()
     val spec = landscapeNode.config[ConcavePlayPauseSpecKey]

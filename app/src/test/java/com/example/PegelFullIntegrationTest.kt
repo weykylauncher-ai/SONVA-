@@ -46,7 +46,6 @@ import com.example.ui.i18n.stringsFor
 import com.example.ui.pegel.ArabicPegelStrings
 import com.example.ui.pegel.EnglishPegelStrings
 import com.example.ui.pegel.FrenchPegelStrings
-import com.example.ui.pegel.PegelHostScreen
 import com.example.ui.pegel.pegelStringsFor
 import com.example.ui.pegel.profiles.PegelProfilesViewModel
 import com.example.ui.pegel.profiles.buildDeviceRows
@@ -418,118 +417,5 @@ class PegelFullIntegrationTest {
     }
     assertTrue(ArabicPegelStrings.masterVolumeTitle != EnglishPegelStrings.masterVolumeTitle)
     assertTrue(FrenchPegelStrings.masterVolumeTitle != EnglishPegelStrings.masterVolumeTitle)
-  }
-
-  @Test
-  fun `7 - PegelHostScreen Top Navigation Bar switches Sound, Profiles, Settings, Help and returns to SONVA`() {
-    val repo = newRepository("host_ui")
-    val statusFlow = MutableStateFlow(PegelRuntimeStatus(masterEnabled = true))
-    val owner = newVmStore()
-    val soundVm = ViewModelProvider(
-      owner,
-      viewModelFactory {
-        initializer {
-          PegelSoundViewModel(
-            application = app,
-            repository = repo,
-            runtimeStatusFlow = statusFlow,
-            onApplySound = { _, _ -> },
-            onApplySettings = {},
-            onApplyMasterVolume = {},
-          )
-        }
-      },
-    )[PegelSoundViewModel::class.java]
-    val profilesVm = ViewModelProvider(
-      owner,
-      viewModelFactory {
-        initializer {
-          PegelProfilesViewModel(
-            application = app,
-            repository = repo,
-            activeDeviceFlow = MutableStateFlow(null),
-            onSyncSnapshot = {},
-          )
-        }
-      },
-    )[PegelProfilesViewModel::class.java]
-
-    var backPressedCount = 0
-    var selectedLang = AppLanguage.EN
-
-    composeRule.setContent {
-      PegelHostScreen(
-        language = selectedLang,
-        onSetLanguage = { selectedLang = it },
-        onBack = { backPressedCount++ },
-        soundViewModel = soundVm,
-        profilesViewModel = profilesVm,
-      )
-    }
-
-    composeRule.onNodeWithTag("pegel_top_nav_bar").assertIsDisplayed()
-    composeRule.onNodeWithTag("pegel_nav_sound").assertIsDisplayed()
-    composeRule.onNodeWithTag("pegel_nav_profiles").assertIsDisplayed()
-    composeRule.onNodeWithTag("pegel_nav_settings").assertIsDisplayed()
-    composeRule.onNodeWithTag("pegel_master_switch").assertIsDisplayed()
-    composeRule.onNodeWithTag("pegel_master_volume_card").performScrollTo().assertIsDisplayed()
-
-    // Switch to Profiles tab
-    composeRule.onNodeWithTag("pegel_nav_profiles").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("pegel_save_new_profile_btn").performScrollTo().assertIsDisplayed()
-
-    // Switch to Settings tab
-    composeRule.onNodeWithTag("pegel_nav_settings").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("pegel_policy_private_first").performScrollTo().assertIsDisplayed()
-
-    // Open Help sub-screen & navigate back from Help
-    composeRule.onNodeWithTag("pegel_open_help_card").performScrollTo().performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("pegel_help_back_btn").assertIsDisplayed()
-    composeRule.onNodeWithText(EnglishPegelStrings.helpHowTitle).assertIsDisplayed()
-
-    composeRule.onNodeWithTag("pegel_help_back_btn").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("pegel_top_nav_bar").assertIsDisplayed()
-
-    // Select French language from Settings card
-    composeRule.onNodeWithTag("pegel_lang_fr").performScrollTo().performClick()
-    composeRule.waitForIdle()
-    assertEquals(AppLanguage.FR, selectedLang)
-
-    // Back button in Top Navigation Bar returns to SONVA
-    composeRule.onNodeWithTag("pegel_back_to_sonva").performClick()
-    assertEquals(1, backPressedCount)
-
-    // Verify Master Volume > 100% displays safety warning on Sound tab
-    soundVm.setMasterVolumePercent(155)
-    composeRule.onNodeWithTag("pegel_nav_sound").performClick()
-    composeRule.waitUntil(timeoutMillis = 3_000) {
-      composeRule.onAllNodesWithTag("pegel_master_volume_warning").fetchSemanticsNodes().isNotEmpty()
-    }
-
-    // Verify native Reverb card shows 7 rooms on private session and unavailability hint on Global Mix
-    runBlocking { repo.updateSettings { it.copy(enabled = true, showReverb = true) } }
-    statusFlow.value = PegelRuntimeStatus(
-      masterEnabled = true,
-      strategy = PegelSessionStrategy.PRIVATE_SESSION,
-      target = Target.Players(listOf(context.packageName)),
-      chainStatus = ChainStatus(dynamics = true, virtualizer = true, reverb = true),
-    )
-    composeRule.waitUntil(timeoutMillis = 3_000) {
-      composeRule.onAllNodesWithTag("pegel_reverb_card").fetchSemanticsNodes().isNotEmpty()
-    }
-    composeRule.onNodeWithTag("pegel_reverb_large_hall").performScrollTo().performClick()
-    awaitUi(soundVm.ui) { it.state.reverb == ReverbRoom.LARGE_HALL }
-
-    statusFlow.value = statusFlow.value.copy(
-      chainStatus = ChainStatus(dynamics = true, virtualizer = true, reverb = false),
-    )
-    composeRule.waitUntil(timeoutMillis = 3_000) {
-      composeRule.onAllNodesWithTag("pegel_reverb_status_text").fetchSemanticsNodes().isNotEmpty()
-    }
-    composeRule.onNodeWithText(EnglishPegelStrings.reverbGlobalHint).assertIsDisplayed()
   }
 }

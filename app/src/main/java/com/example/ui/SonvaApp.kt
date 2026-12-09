@@ -8,6 +8,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,6 +39,9 @@ import com.example.data.model.SonvaThemeMode
 import com.example.data.preferences.StartupDestination
 import com.example.playback.QueueReorderResolver
 import com.example.ui.components.AppBackgroundLayer
+import com.example.ui.components.findActivity
+import com.example.ui.components.openAppDetailsSettings
+import com.example.ui.i18n.stringsFor
 import com.example.ui.navigation.ArtistDetailRoute
 import com.example.ui.navigation.AudioCutterRoute
 import com.example.ui.navigation.BackgroundEditorRoute
@@ -131,19 +138,47 @@ fun SonvaApp(
   var previewLang by remember { mutableStateOf<AppLanguage?>(null) }
   var previewAccent by remember { mutableStateOf<Long?>(null) }
   val appContext = LocalContext.current
+  var showPermSettingsDialog by remember { mutableStateOf(false) }
 
   val mediaPermLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestMultiplePermissions()
-  ) {
+  ) { result ->
     libraryVm.refreshMediaPermissionStatus()
     libraryVm.scanAllMedia()
+    val requiredPerms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      listOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VIDEO)
+    } else {
+      listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+    if (!MediaStoreRepository.hasAudioPermission(appContext)) {
+      val act = appContext.findActivity()
+      val permanentlyDenied = act != null && requiredPerms.any { perm ->
+        result[perm] == false && !ActivityCompat.shouldShowRequestPermissionRationale(act, perm)
+      }
+      if (permanentlyDenied) {
+        showPermSettingsDialog = true
+      }
+    }
   }
 
   val videoPermLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestMultiplePermissions()
-  ) {
+  ) { result ->
     libraryVm.refreshMediaPermissionStatus()
     libraryVm.syncVideos(forceFullReconcile = true)
+    if (!MediaStoreRepository.hasVideoPermission(appContext)) {
+      val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_VIDEO
+      } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+      }
+      val act = appContext.findActivity()
+      if (act != null && result[perm] == false &&
+        !ActivityCompat.shouldShowRequestPermissionRationale(act, perm)
+      ) {
+        showPermSettingsDialog = true
+      }
+    }
   }
 
   val requestMediaPermissions: () -> Unit = {
@@ -229,6 +264,27 @@ fun SonvaApp(
     accentColorArgb = activeAccent,
     language = activeLanguage,
   ) {
+    val dialogStrings = stringsFor(activeLanguage)
+    if (showPermSettingsDialog) {
+      AlertDialog(
+        onDismissRequest = { showPermSettingsDialog = false },
+        title = { Text(dialogStrings.permissionNeededTitle) },
+        text = { Text(dialogStrings.openAppSettingsHint) },
+        confirmButton = {
+          TextButton(onClick = {
+            showPermSettingsDialog = false
+            appContext.openAppDetailsSettings(dialogStrings.actionUnavailableMsg)
+          }) {
+            Text(dialogStrings.openSettings)
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showPermSettingsDialog = false }) {
+            Text(dialogStrings.cancel)
+          }
+        },
+      )
+    }
     Box(modifier = Modifier.fillMaxSize()) {
       AppBackgroundLayer(
         themeMode = themeMode,
@@ -284,8 +340,6 @@ fun SonvaApp(
             initialName = userName,
             initialAccentArgb = activeAccent,
             prepState = prepState,
-            hasMediaPermission = hasPermission,
-            onRequestPermissions = requestMediaPermissions,
             onLanguagePreviewChange = { previewLang = it },
             onAccentPreviewChange = { previewAccent = it },
             onComplete = { name, chosenLang, chosenAccent ->
@@ -446,6 +500,7 @@ fun SonvaApp(
             tracks = listTracks,
             favoriteIds = favoriteIds,
             playbackState = playbackState,
+            customPlaylistNames = customPlaylists.map { it.name },
             onBack = { navController.popBackStack() },
             onPlayQueue = { tracks, startIndex ->
               playerVm.playQueue(tracks, startIndex, playlistSource)
@@ -454,6 +509,8 @@ fun SonvaApp(
               playerVm.playShuffled(tracks, playlistSource)
             },
             onToggleFavorite = playerVm::toggleFavoriteById,
+            onAddTrackToPlaylist = libraryVm::addTrackToPlaylist,
+            onCreatePlaylist = libraryVm::createPlaylist,
             onRemoveFromPlaylist = { trackId ->
               libraryVm.removeTrackFromPlaylist(route.playlistName, trackId)
             },
@@ -546,7 +603,6 @@ fun SonvaApp(
             language = activeLanguage,
             onSetLanguage = { lang -> scope.launch { libraryVm.prefs.setLanguage(lang) } },
             playerVm = playerVm,
-            onOpenAppSettings = { navController.navigate(SettingsRoute) },
             onOpenFullPlayer = { navController.navigate(MusicPlayerRoute) },
             onBack = { navController.popBackStack() },
           )

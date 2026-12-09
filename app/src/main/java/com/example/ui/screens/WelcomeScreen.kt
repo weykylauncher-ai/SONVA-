@@ -4,12 +4,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -46,6 +45,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,7 +56,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -66,15 +65,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.data.model.BackgroundSettings
 import com.example.data.model.LibraryPreparationState
 import com.example.data.model.SonvaThemeMode
+import com.example.ui.components.AccentSwatchRow
 import com.example.ui.components.AppBackgroundLayer
+import com.example.ui.components.GlassCard
+import com.example.ui.components.SonvaActionPillShape
 import com.example.ui.i18n.LocalSonvaStrings
-import com.example.ui.theme.SonvaAccentPalette
+import com.example.ui.theme.LocalSonvaGlass
+import com.example.ui.theme.SonvaGlassTokens
 
 @Composable
 fun WelcomeScreen(
@@ -85,136 +87,151 @@ fun WelcomeScreen(
   onLanguagePreviewChange: (AppLanguage) -> Unit,
   onAccentPreviewChange: (Long) -> Unit,
   onComplete: (name: String, language: AppLanguage, accentArgb: Long) -> Unit,
-  hasMediaPermission: Boolean = false,
-  onRequestPermissions: () -> Unit = {},
 ) {
   val strings = LocalSonvaStrings.current
   val accent = MaterialTheme.colorScheme.primary
+  val currentGlass = LocalSonvaGlass.current
+  val welcomeGlass = remember(currentGlass) {
+    if (currentGlass.themeMode == SonvaThemeMode.COLORFUL) {
+      currentGlass
+    } else {
+      SonvaGlassTokens(
+        themeMode = SonvaThemeMode.COLORFUL,
+        isLight = false,
+        cardFill = Color.White.copy(alpha = 0.12f),
+        cardElevatedFill = Color(0xFF101725).copy(alpha = 0.62f),
+        cardBorder = Color.White.copy(alpha = 0.22f),
+        pillFill = Color.White.copy(alpha = 0.16f),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFFDDE5F4),
+        textMuted = Color(0xFFAEBBD1),
+        scrimOverlay = Color.Black.copy(alpha = 0.36f),
+      )
+    }
+  }
 
   var selectedLang by remember { mutableStateOf(initialLanguage) }
   var userName by remember { mutableStateOf(initialName) }
   var selectedAccentArgb by remember { mutableLongStateOf(initialAccentArgb) }
 
-  Box(
-    modifier = Modifier
-      .fillMaxSize(),
-  ) {
-    AppBackgroundLayer(
-      themeMode = SonvaThemeMode.COLORFUL,
-      backgroundSettings = BackgroundSettings(),
-      modifier = Modifier.fillMaxSize(),
-    )
-
-    BoxWithConstraints(
+  CompositionLocalProvider(LocalSonvaGlass provides welcomeGlass) {
+    Box(
       modifier = Modifier
-        .fillMaxSize()
-        .safeDrawingPadding(),
+        .fillMaxSize(),
     ) {
-      val isWide = maxWidth >= 680.dp
+      AppBackgroundLayer(
+        themeMode = SonvaThemeMode.COLORFUL,
+        backgroundSettings = BackgroundSettings(),
+        modifier = Modifier.fillMaxSize(),
+      )
 
-      if (isWide) {
-        // Two-column desktop / tablet onboarding layout matching the reference design
-        Row(modifier = Modifier.fillMaxSize()) {
-          if (strings.isArabic) {
-            // RTL: first child renders on the RIGHT (Setup Timeline), second on LEFT (Brand Showcase)
-            WelcomeSetupTimelinePane(
-              selectedLang = selectedLang,
-              selectedAccentArgb = selectedAccentArgb,
-              userName = userName,
-              accent = accent,
-              onSelectLanguage = {
-                selectedLang = it
-                onLanguagePreviewChange(it)
-              },
-              onSelectAccent = {
-                selectedAccentArgb = it
-                onAccentPreviewChange(it)
-              },
-              onNameChange = { userName = it },
-              onContinue = { onComplete(userName, selectedLang, selectedAccentArgb) },
-              modifier = Modifier
-                .weight(0.62f)
-                .fillMaxHeight(),
-            )
+      BoxWithConstraints(
+        modifier = Modifier
+          .fillMaxSize()
+          .safeDrawingPadding(),
+      ) {
+        val isWide = maxWidth >= 680.dp
 
-            Box(
-              modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight()
-                .background(Color.White.copy(alpha = 0.08f))
-            )
+        if (isWide) {
+          Row(modifier = Modifier.fillMaxSize()) {
+            if (strings.isArabic) {
+              WelcomeSetupPane(
+                selectedLang = selectedLang,
+                selectedAccentArgb = selectedAccentArgb,
+                userName = userName,
+                accent = accent,
+                onSelectLanguage = {
+                  selectedLang = it
+                  onLanguagePreviewChange(it)
+                },
+                onSelectAccent = {
+                  selectedAccentArgb = it
+                  onAccentPreviewChange(it)
+                },
+                onNameChange = { userName = it },
+                onContinue = { onComplete(userName, selectedLang, selectedAccentArgb) },
+                modifier = Modifier
+                  .weight(0.62f)
+                  .fillMaxHeight(),
+              )
 
-            WelcomeBrandShowcasePane(
-              modifier = Modifier
-                .weight(0.38f)
-                .fillMaxHeight()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            )
-          } else {
-            // LTR: Brand Showcase on LEFT, Setup Timeline on RIGHT
-            WelcomeBrandShowcasePane(
-              modifier = Modifier
-                .weight(0.38f)
-                .fillMaxHeight()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            )
+              Box(
+                modifier = Modifier
+                  .width(1.dp)
+                  .fillMaxHeight()
+                  .background(welcomeGlass.cardBorder)
+              )
 
-            Box(
-              modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight()
-                .background(Color.White.copy(alpha = 0.08f))
-            )
+              WelcomeBrandShowcasePane(
+                modifier = Modifier
+                  .weight(0.38f)
+                  .fillMaxHeight()
+                  .padding(horizontal = 24.dp, vertical = 28.dp),
+              )
+            } else {
+              WelcomeBrandShowcasePane(
+                modifier = Modifier
+                  .weight(0.38f)
+                  .fillMaxHeight()
+                  .padding(horizontal = 24.dp, vertical = 28.dp),
+              )
 
-            WelcomeSetupTimelinePane(
-              selectedLang = selectedLang,
-              selectedAccentArgb = selectedAccentArgb,
-              userName = userName,
-              accent = accent,
-              onSelectLanguage = {
-                selectedLang = it
-                onLanguagePreviewChange(it)
-              },
-              onSelectAccent = {
-                selectedAccentArgb = it
-                onAccentPreviewChange(it)
-              },
-              onNameChange = { userName = it },
-              onContinue = { onComplete(userName, selectedLang, selectedAccentArgb) },
-              modifier = Modifier
-                .weight(0.62f)
-                .fillMaxHeight(),
-            )
+              Box(
+                modifier = Modifier
+                  .width(1.dp)
+                  .fillMaxHeight()
+                  .background(welcomeGlass.cardBorder)
+              )
+
+              WelcomeSetupPane(
+                selectedLang = selectedLang,
+                selectedAccentArgb = selectedAccentArgb,
+                userName = userName,
+                accent = accent,
+                onSelectLanguage = {
+                  selectedLang = it
+                  onLanguagePreviewChange(it)
+                },
+                onSelectAccent = {
+                  selectedAccentArgb = it
+                  onAccentPreviewChange(it)
+                },
+                onNameChange = { userName = it },
+                onContinue = { onComplete(userName, selectedLang, selectedAccentArgb) },
+                modifier = Modifier
+                  .weight(0.62f)
+                  .fillMaxHeight(),
+              )
+            }
           }
-        }
-      } else {
-        // Mobile Portrait: compact brand header + setup timeline + features + CTA
-        Column(
-          modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 18.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          WelcomeHeroHeaderCompact()
-          Spacer(Modifier.height(16.dp))
-          WelcomeTimelineContent(
-            selectedLang = selectedLang,
-            selectedAccentArgb = selectedAccentArgb,
-            userName = userName,
-            accent = accent,
-            onSelectLanguage = {
-              selectedLang = it
-              onLanguagePreviewChange(it)
-            },
-            onSelectAccent = {
-              selectedAccentArgb = it
-              onAccentPreviewChange(it)
-            },
-            onNameChange = { userName = it },
-            onContinue = { onComplete(userName, selectedLang, selectedAccentArgb) },
-          )
-          Spacer(Modifier.height(14.dp))
+        } else {
+          Column(
+            modifier = Modifier
+              .fillMaxSize()
+              .verticalScroll(rememberScrollState())
+              .padding(horizontal = 16.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            WelcomeHeroHeaderCompact()
+            Spacer(Modifier.height(16.dp))
+            WelcomeSetupContent(
+              selectedLang = selectedLang,
+              selectedAccentArgb = selectedAccentArgb,
+              userName = userName,
+              accent = accent,
+              onSelectLanguage = {
+                selectedLang = it
+                onLanguagePreviewChange(it)
+              },
+              onSelectAccent = {
+                selectedAccentArgb = it
+                onAccentPreviewChange(it)
+              },
+              onNameChange = { userName = it },
+              onContinue = { onComplete(userName, selectedLang, selectedAccentArgb) },
+            )
+            Spacer(Modifier.height(14.dp))
+          }
         }
       }
     }
@@ -226,6 +243,7 @@ private fun WelcomeBrandShowcasePane(
   modifier: Modifier = Modifier,
 ) {
   val strings = LocalSonvaStrings.current
+  val glass = LocalSonvaGlass.current
 
   Column(
     modifier = modifier.verticalScroll(rememberScrollState()),
@@ -233,14 +251,22 @@ private fun WelcomeBrandShowcasePane(
     verticalArrangement = Arrangement.Center,
   ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Image(
-        painter = painterResource(R.drawable.circle_logo),
-        contentDescription = stringResource(R.string.cd_sonva_logo),
-        contentScale = ContentScale.Fit,
-        modifier = Modifier
-          .size(82.dp)
-          .testTag("welcome_circle_logo"),
-      )
+      Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = glass.cardFill,
+        border = BorderStroke(1.dp, glass.cardBorder),
+        modifier = Modifier.size(92.dp),
+      ) {
+        Image(
+          painter = painterResource(R.drawable.circle_logo),
+          contentDescription = stringResource(R.string.cd_sonva_logo),
+          contentScale = ContentScale.Fit,
+          modifier = Modifier
+            .padding(10.dp)
+            .clip(CircleShape)
+            .testTag("welcome_circle_logo"),
+        )
+      }
 
       Spacer(Modifier.height(16.dp))
 
@@ -258,7 +284,7 @@ private fun WelcomeBrandShowcasePane(
       Text(
         text = strings.welcomeBrandTagline,
         style = MaterialTheme.typography.bodyMedium,
-        color = Color.White.copy(alpha = 0.78f),
+        color = glass.textSecondary,
         textAlign = TextAlign.Center,
       )
     }
@@ -268,15 +294,25 @@ private fun WelcomeBrandShowcasePane(
 @Composable
 private fun WelcomeHeroHeaderCompact() {
   val strings = LocalSonvaStrings.current
+  val glass = LocalSonvaGlass.current
+
   Column(horizontalAlignment = Alignment.CenterHorizontally) {
-    Image(
-      painter = painterResource(R.drawable.circle_logo),
-      contentDescription = stringResource(R.string.cd_sonva_logo),
-      contentScale = ContentScale.Fit,
-      modifier = Modifier
-        .size(62.dp)
-        .testTag("welcome_circle_logo"),
-    )
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = glass.cardFill,
+      border = BorderStroke(1.dp, glass.cardBorder),
+      modifier = Modifier.size(72.dp),
+    ) {
+      Image(
+        painter = painterResource(R.drawable.circle_logo),
+        contentDescription = stringResource(R.string.cd_sonva_logo),
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+          .padding(8.dp)
+          .clip(CircleShape)
+          .testTag("welcome_circle_logo"),
+      )
+    }
     Spacer(Modifier.height(12.dp))
     Image(
       painter = painterResource(R.drawable.sonva_w),
@@ -290,7 +326,7 @@ private fun WelcomeHeroHeaderCompact() {
     Text(
       text = strings.welcomeBrandTagline,
       style = MaterialTheme.typography.bodySmall,
-      color = Color.White.copy(alpha = 0.78f),
+      color = glass.textSecondary,
       textAlign = TextAlign.Center,
     )
   }
@@ -299,6 +335,7 @@ private fun WelcomeHeroHeaderCompact() {
 @Composable
 private fun WelcomeFeaturesCard(accent: Color) {
   val strings = LocalSonvaStrings.current
+  val glass = LocalSonvaGlass.current
   val features = listOf(
     Icons.Rounded.MusicNote to strings.welcomeFeature1,
     Icons.Rounded.Lyrics to strings.welcomeFeature2,
@@ -307,23 +344,21 @@ private fun WelcomeFeaturesCard(accent: Color) {
     Icons.Rounded.FavoriteBorder to strings.welcomeFeature5,
   )
 
-  Surface(
-    shape = RoundedCornerShape(22.dp),
-    color = Color(0xFF120E28).copy(alpha = 0.82f),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+  GlassCard(
+    shape = RoundedCornerShape(24.dp),
     modifier = Modifier
       .fillMaxWidth()
       .testTag("welcome_features_card"),
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+      modifier = Modifier.padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(
         text = strings.welcomeAwaitTitle,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
-        color = Color.White,
+        color = glass.textPrimary,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
       )
@@ -333,16 +368,25 @@ private fun WelcomeFeaturesCard(accent: Color) {
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(19.dp),
-          )
+          Box(
+            modifier = Modifier
+              .size(32.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(glass.pillFill)
+              .border(1.dp, glass.cardBorder, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = icon,
+              contentDescription = null,
+              tint = accent,
+              modifier = Modifier.size(18.dp),
+            )
+          }
           Text(
             text = text,
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.84f),
+            color = glass.textSecondary,
             modifier = Modifier.weight(1f),
           )
         }
@@ -352,7 +396,7 @@ private fun WelcomeFeaturesCard(accent: Color) {
 }
 
 @Composable
-private fun WelcomeSetupTimelinePane(
+private fun WelcomeSetupPane(
   selectedLang: AppLanguage,
   selectedAccentArgb: Long,
   userName: String,
@@ -369,7 +413,7 @@ private fun WelcomeSetupTimelinePane(
       .padding(horizontal = 24.dp, vertical = 24.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    WelcomeTimelineContent(
+    WelcomeSetupContent(
       selectedLang = selectedLang,
       selectedAccentArgb = selectedAccentArgb,
       userName = userName,
@@ -383,7 +427,7 @@ private fun WelcomeSetupTimelinePane(
 }
 
 @Composable
-private fun WelcomeTimelineContent(
+private fun WelcomeSetupContent(
   selectedLang: AppLanguage,
   selectedAccentArgb: Long,
   userName: String,
@@ -394,8 +438,8 @@ private fun WelcomeTimelineContent(
   onContinue: () -> Unit,
 ) {
   val strings = LocalSonvaStrings.current
+  val glass = LocalSonvaGlass.current
 
-  // Headline: "مرحباً بك في Sonva 💜"
   Column(
     modifier = Modifier.fillMaxWidth(),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -408,7 +452,7 @@ private fun WelcomeTimelineContent(
         text = strings.welcomeHeroHeadline,
         style = MaterialTheme.typography.headlineMedium,
         fontWeight = FontWeight.Bold,
-        color = Color.White,
+        color = glass.textPrimary,
       )
       Spacer(Modifier.width(8.dp))
       Text(
@@ -431,27 +475,26 @@ private fun WelcomeTimelineContent(
     Text(
       text = strings.welcomeSetupLead,
       style = MaterialTheme.typography.titleSmall,
-      color = Color.White.copy(alpha = 0.85f),
+      color = glass.textPrimary.copy(alpha = 0.90f),
       textAlign = TextAlign.Center,
     )
     Spacer(Modifier.height(4.dp))
     Text(
       text = strings.welcomeSetupSub,
       style = MaterialTheme.typography.bodySmall,
-      color = Color.White.copy(alpha = 0.65f),
+      color = glass.textSecondary,
       textAlign = TextAlign.Center,
     )
   }
 
-  Spacer(Modifier.height(20.dp))
+  Spacer(Modifier.height(18.dp))
 
-  // Step 1: Language Selection
-  TimelineStepRow(
-    stepNumber = 1,
-    accent = accent,
-    showConnector = true,
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    StepCardShell(
+    // Language Selection Card
+    WelcomeGlassSectionCard(
       title = strings.chooseLanguage,
       leadingIcon = Icons.Rounded.Language,
       accent = accent,
@@ -463,11 +506,11 @@ private fun WelcomeTimelineContent(
         AppLanguage.entries.forEach { lang ->
           val isSelected = selectedLang == lang
           Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = if (isSelected) accent.copy(alpha = 0.22f) else Color(0xFF1A1636).copy(alpha = 0.85f),
+            shape = SonvaActionPillShape,
+            color = if (isSelected) accent.copy(alpha = 0.22f) else glass.pillFill,
             border = BorderStroke(
               width = if (isSelected) 1.5.dp else 1.dp,
-              color = if (isSelected) accent else Color.White.copy(alpha = 0.14f),
+              color = if (isSelected) accent else glass.cardBorder,
             ),
             onClick = { onSelectLanguage(lang) },
             modifier = Modifier
@@ -478,7 +521,7 @@ private fun WelcomeTimelineContent(
             Row(
               modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 10.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.Center,
             ) {
@@ -486,8 +529,9 @@ private fun WelcomeTimelineContent(
                 text = lang.displayLabel,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = Color.White,
+                color = glass.textPrimary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
               if (isSelected) {
                 Spacer(Modifier.width(8.dp))
@@ -495,13 +539,13 @@ private fun WelcomeTimelineContent(
                   modifier = Modifier
                     .size(20.dp)
                     .clip(CircleShape)
-                    .background(Color.White),
+                    .background(accent),
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = accent,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(14.dp),
                   )
                 }
@@ -511,78 +555,32 @@ private fun WelcomeTimelineContent(
         }
       }
     }
-  }
 
-  // Step 2: Accent Color Swatches
-  TimelineStepRow(
-    stepNumber = 2,
-    accent = accent,
-    showConnector = true,
-  ) {
-    StepCardShell(
+    // Accent Color Selection Card
+    WelcomeGlassSectionCard(
       title = strings.choosePreferredColor,
       leadingIcon = Icons.Rounded.Palette,
       accent = accent,
+      modifier = Modifier.testTag("welcome_colors_card"),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        SonvaAccentPalette.forEach { color ->
-          val argb = color.toArgb().toLong() and 0xFFFFFFFFL
-          val selected = (argb and 0xFFFFFFFFL) == (selectedAccentArgb and 0xFFFFFFFFL)
-          Box(
-            modifier = Modifier
-              .size(48.dp)
-              .clickable { onSelectAccent(argb) }
-              .testTag("accent_swatch_${color.toArgb()}"),
-            contentAlignment = Alignment.Center,
-          ) {
-            Box(
-              modifier = Modifier
-                .size(if (selected) 40.dp else 34.dp)
-                .then(
-                  if (selected) Modifier.shadow(12.dp, CircleShape, ambientColor = color, spotColor = color)
-                  else Modifier
-                )
-                .clip(CircleShape)
-                .background(color)
-                .border(
-                  width = if (selected) 2.5.dp else 1.dp,
-                  color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
-                  shape = CircleShape,
-                ),
-              contentAlignment = Alignment.Center,
-            ) {
-              if (selected) {
-                Icon(
-                  imageVector = Icons.Rounded.Check,
-                  contentDescription = null,
-                  tint = Color.White,
-                  modifier = Modifier.size(18.dp),
-                )
-              }
-            }
-          }
-        }
-      }
+      AccentSwatchRow(
+        selectedAccentArgb = selectedAccentArgb,
+        onSelectAccent = onSelectAccent,
+        tagPrefix = "accent_swatch_",
+        useSignedIntTag = true,
+        ringBorderColor = glass.cardBorder,
+        modifier = Modifier.testTag("welcome_accent_row"),
+      )
       Spacer(Modifier.height(10.dp))
       Text(
         text = strings.welcomeColorNote,
         style = MaterialTheme.typography.bodySmall,
-        color = Color.White.copy(alpha = 0.62f),
+        color = glass.textSecondary,
       )
     }
-  }
 
-  // Step 3: User Name Input
-  TimelineStepRow(
-    stepNumber = 3,
-    accent = accent,
-    showConnector = false,
-  ) {
-    StepCardShell(
+    // User Name Card
+    WelcomeGlassSectionCard(
       title = strings.welcomeNameQuestion,
       leadingIcon = Icons.Rounded.Person,
       accent = accent,
@@ -594,24 +592,24 @@ private fun WelcomeTimelineContent(
         placeholder = {
           Text(
             text = strings.welcomeNamePlaceholder,
-            color = Color.White.copy(alpha = 0.45f),
+            color = glass.textMuted,
           )
         },
         trailingIcon = {
           Icon(
             imageVector = Icons.Rounded.SentimentSatisfiedAlt,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.55f),
+            tint = glass.textSecondary,
           )
         },
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
-          focusedContainerColor = Color(0xFF191534).copy(alpha = 0.85f),
-          unfocusedContainerColor = Color(0xFF191534).copy(alpha = 0.65f),
-          focusedTextColor = Color.White,
-          unfocusedTextColor = Color.White,
+          focusedContainerColor = glass.pillFill,
+          unfocusedContainerColor = glass.pillFill,
+          focusedTextColor = glass.textPrimary,
+          unfocusedTextColor = glass.textPrimary,
           focusedBorderColor = accent,
-          unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+          unfocusedBorderColor = glass.cardBorder,
           cursorColor = accent,
         ),
         modifier = Modifier
@@ -619,9 +617,9 @@ private fun WelcomeTimelineContent(
           .testTag("welcome_name_input"),
       )
     }
-  }
 
-  WelcomeFeaturesCard(accent = accent)
+    WelcomeFeaturesCard(accent = accent)
+  }
 
   Spacer(Modifier.height(16.dp))
 
@@ -631,7 +629,7 @@ private fun WelcomeTimelineContent(
     shape = RoundedCornerShape(50),
     colors = ButtonDefaults.buttonColors(
       containerColor = accent,
-      contentColor = Color.White,
+      contentColor = MaterialTheme.colorScheme.onPrimary,
     ),
     modifier = Modifier
       .fillMaxWidth()
@@ -654,98 +652,39 @@ private fun WelcomeTimelineContent(
 }
 
 @Composable
-private fun TimelineStepRow(
-  stepNumber: Int,
-  accent: Color,
-  showConnector: Boolean,
-  content: @Composable () -> Unit,
-) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .height(IntrinsicSize.Min),
-    verticalAlignment = Alignment.Top,
-  ) {
-    // Timeline badge + vertical connector
-    Column(
-      horizontalAlignment = Alignment.CenterHorizontally,
-      modifier = Modifier
-        .width(34.dp)
-        .fillMaxHeight(),
-    ) {
-      Spacer(Modifier.height(14.dp))
-      Box(
-        modifier = Modifier
-          .size(28.dp)
-          .shadow(8.dp, CircleShape, ambientColor = accent, spotColor = accent)
-          .clip(CircleShape)
-          .background(accent),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = stepNumber.toString(),
-          color = Color.White,
-          fontSize = 13.sp,
-          fontWeight = FontWeight.Bold,
-        )
-      }
-      if (showConnector) {
-        Box(
-          modifier = Modifier
-            .width(2.dp)
-            .weight(1f)
-            .padding(top = 4.dp)
-            .background(accent.copy(alpha = 0.35f)),
-        )
-      }
-    }
-
-    Spacer(Modifier.width(10.dp))
-
-    Box(
-      modifier = Modifier
-        .weight(1f)
-        .padding(bottom = 14.dp),
-    ) {
-      content()
-    }
-  }
-}
-
-@Composable
-private fun StepCardShell(
+private fun WelcomeGlassSectionCard(
   title: String,
   leadingIcon: ImageVector,
   accent: Color,
-  body: @Composable () -> Unit,
+  modifier: Modifier = Modifier,
+  body: @Composable ColumnScope.() -> Unit,
 ) {
-  Surface(
-    shape = RoundedCornerShape(20.dp),
-    color = Color(0xFF130F2A).copy(alpha = 0.80f),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-    modifier = Modifier.fillMaxWidth(),
+  val glass = LocalSonvaGlass.current
+
+  GlassCard(
+    shape = RoundedCornerShape(24.dp),
+    modifier = modifier.fillMaxWidth(),
   ) {
     Column(modifier = Modifier.padding(16.dp)) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          color = Color.White,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
         Icon(
           imageVector = leadingIcon,
           contentDescription = null,
-          tint = accent.copy(alpha = 0.9f),
+          tint = accent,
           modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = glass.textPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
         )
       }
       Spacer(Modifier.height(12.dp))

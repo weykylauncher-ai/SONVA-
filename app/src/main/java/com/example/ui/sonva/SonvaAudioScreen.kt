@@ -14,24 +14,29 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Cable
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Info
@@ -39,6 +44,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +54,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -59,18 +66,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.BuildConfig
@@ -82,6 +90,9 @@ import com.example.data.pegel.PegelNameError
 import com.example.playback.MediaEngineHolder
 import com.example.playback.pegel.SoundState
 import com.example.ui.components.MiniPlayer
+import com.example.ui.components.findActivity
+import com.example.ui.components.openAppDetailsSettings
+import com.example.ui.i18n.stringsFor
 import com.example.ui.pegel.LocalPegelMetallicStyle
 import com.example.ui.pegel.LocalPegelStrings
 import com.example.ui.pegel.PegelExpressiveShapes
@@ -90,10 +101,8 @@ import com.example.ui.pegel.PegelSectionCard
 import com.example.ui.pegel.pegelStringsFor
 import com.example.ui.pegel.profiles.PegelProfilesScreen
 import com.example.ui.pegel.profiles.PegelProfilesViewModel
-import com.example.ui.pegel.settings.PegelAboutLinks
 import com.example.ui.pegel.settings.PegelBackupSection
 import com.example.ui.pegel.settings.PegelSettingsScreen
-import com.example.ui.pegel.settings.openPegelUrl
 import com.example.ui.pegel.sound.PegelSoundUi
 import com.example.ui.pegel.sound.PegelSoundViewModel
 import com.example.ui.viewmodel.SonvaPlayerViewModel
@@ -104,7 +113,6 @@ fun SonvaAudioScreen(
   language: AppLanguage,
   onSetLanguage: (AppLanguage) -> Unit,
   playerVm: SonvaPlayerViewModel,
-  onOpenAppSettings: () -> Unit,
   onOpenFullPlayer: () -> Unit,
   onBack: () -> Unit,
   soundViewModel: PegelSoundViewModel? = null,
@@ -112,7 +120,7 @@ fun SonvaAudioScreen(
 ) {
   val context = LocalContext.current
   val app = context.applicationContext as Application
-  val repository = remember(context) { MediaEngineHolder.ensurePegelRepository(context) }
+  remember(context) { MediaEngineHolder.ensurePegelRepository(context) }
 
   val soundVm = soundViewModel ?: viewModel(factory = PegelSoundViewModel.factory(app))
   val profilesVm = profilesViewModel ?: viewModel(factory = PegelProfilesViewModel.factory(app))
@@ -122,7 +130,6 @@ fun SonvaAudioScreen(
   val visualizerFrame by playerVm.visualizerFrame.collectAsStateWithLifecycle()
   val visualizerNeedsMic by playerVm.visualizerNeedsMic.collectAsStateWithLifecycle()
   val eqPrefsState by playerVm.equalizerState.collectAsStateWithLifecycle()
-  val dynamicColor by repository.store.dynamicColorFlow.collectAsStateWithLifecycle(initialValue = false)
 
   var micGranted by remember {
     mutableStateOf(
@@ -130,12 +137,34 @@ fun SonvaAudioScreen(
         PackageManager.PERMISSION_GRANTED,
     )
   }
+  var showMicSettingsDialog by remember { mutableStateOf(false) }
+
   val micPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission(),
   ) { granted ->
     micGranted = granted
     if (granted) {
       playerVm.setVisualizerActive(true)
+    } else {
+      val act = context.findActivity()
+      val permanentlyDenied = act != null && !ActivityCompat.shouldShowRequestPermissionRationale(
+        act,
+        Manifest.permission.RECORD_AUDIO,
+      )
+      if (permanentlyDenied) {
+        showMicSettingsDialog = true
+      }
+    }
+  }
+
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    val nowGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+      PackageManager.PERMISSION_GRANTED
+    if (nowGranted != micGranted) {
+      micGranted = nowGranted
+      if (nowGranted) {
+        playerVm.setVisualizerActive(true)
+      }
     }
   }
 
@@ -144,6 +173,28 @@ fun SonvaAudioScreen(
     onDispose {
       playerVm.setVisualizerActive(false)
     }
+  }
+
+  if (showMicSettingsDialog) {
+    val dialogStrings = stringsFor(language)
+    AlertDialog(
+      onDismissRequest = { showMicSettingsDialog = false },
+      title = { Text(dialogStrings.permissionNeededTitle) },
+      text = { Text(dialogStrings.openAppSettingsHint) },
+      confirmButton = {
+        TextButton(onClick = {
+          showMicSettingsDialog = false
+          context.openAppDetailsSettings(dialogStrings.actionUnavailableMsg)
+        }) {
+          Text(dialogStrings.openSettings)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showMicSettingsDialog = false }) {
+          Text(dialogStrings.cancel)
+        }
+      },
+    )
   }
 
   SonvaAudioScreenContent(
@@ -155,10 +206,8 @@ fun SonvaAudioScreen(
     visualizerNeedsMic = visualizerNeedsMic,
     visualizerStyle = eqPrefsState.visualizerStyle,
     micGranted = micGranted,
-    dynamicColor = dynamicColor,
     profilesVm = profilesVm,
     onBack = onBack,
-    onOpenAppSettings = onOpenAppSettings,
     onOpenFullPlayer = onOpenFullPlayer,
     onMiniPlayPause = playerVm::togglePlayPause,
     onMiniNext = playerVm::next,
@@ -209,12 +258,8 @@ fun SonvaAudioScreenContent(
   visualizerNeedsMic: Boolean,
   visualizerStyle: VisualizerStyle,
   micGranted: Boolean,
-  @Suppress("UNUSED_PARAMETER")
-  dynamicColor: Boolean,
   profilesVm: PegelProfilesViewModel,
   onBack: () -> Unit,
-  @Suppress("UNUSED_PARAMETER")
-  onOpenAppSettings: () -> Unit,
   onOpenFullPlayer: () -> Unit,
   onMiniPlayPause: () -> Unit,
   onMiniNext: () -> Unit,
@@ -270,7 +315,15 @@ fun SonvaAudioScreenContent(
       // Lock the hardware EQ/Knobs/Right-Drawer shell to LTR so knobs/sliders/drawers stay symmetric.
       CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(modifier = Modifier.fillMaxSize()) {
-          Column(modifier = Modifier.fillMaxSize()) {
+          Column(
+            modifier = Modifier
+              .fillMaxSize()
+              .windowInsetsPadding(
+                WindowInsets.navigationBars
+                  .union(WindowInsets.displayCutout)
+                  .only(WindowInsetsSides.Horizontal)
+              ),
+          ) {
             SonvaTopBar(
               palette = palette,
               onBackClick = onBack,
@@ -431,9 +484,7 @@ fun SonvaAudioScreenContent(
               item = subItem,
               palette = palette,
               language = language,
-              onSetLanguage = onSetLanguage,
               profilesVm = profilesVm,
-              onOpenHelp = { activeDrawerSubPanel = SonvaDrawerItem.HELP_ABOUT },
               onBack = { activeDrawerSubPanel = null },
             )
           }
@@ -480,9 +531,7 @@ private fun SonvaDrawerSubPanel(
   item: SonvaDrawerItem,
   palette: SonvaAudioPalette,
   language: AppLanguage,
-  onSetLanguage: (AppLanguage) -> Unit,
   profilesVm: PegelProfilesViewModel,
-  onOpenHelp: () -> Unit,
   onBack: () -> Unit,
 ) {
   val audioStrings = LocalSonvaAudioStrings.current
@@ -542,12 +591,7 @@ private fun SonvaDrawerSubPanel(
         when (item) {
           SonvaDrawerItem.PROFILES -> PegelProfilesScreen(vm = profilesVm)
 
-          SonvaDrawerItem.PEGEL_AUDIO_SETTINGS -> PegelSettingsScreen(
-            activeLanguage = language,
-            onSetLanguage = onSetLanguage,
-            onOpenHelp = onOpenHelp,
-            showStandaloneExtras = false,
-          )
+          SonvaDrawerItem.PEGEL_AUDIO_SETTINGS -> PegelSettingsScreen()
 
           SonvaDrawerItem.BACKUP_RESTORE -> Column(
             modifier = Modifier
@@ -562,9 +606,7 @@ private fun SonvaDrawerSubPanel(
             )
           }
 
-          SonvaDrawerItem.HELP_ABOUT -> SonvaHelpAndAboutBody(
-            notify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-          )
+          SonvaDrawerItem.HELP_ABOUT -> SonvaHelpAndAboutBody(language = language)
         }
       }
     }
@@ -573,14 +615,10 @@ private fun SonvaDrawerSubPanel(
 
 @Composable
 private fun SonvaHelpAndAboutBody(
-  notify: (String) -> Unit,
+  language: AppLanguage,
 ) {
-  val context = LocalContext.current
   val strings = LocalPegelStrings.current
-
-  fun openUrl(url: String) {
-    if (!context.openPegelUrl(url)) notify(strings.openFailed)
-  }
+  val sonvaStrings = remember(language) { stringsFor(language) }
 
   val helpTopics = listOf(
     Triple(Icons.Rounded.Cable, strings.helpHowTitle, strings.helpHowText),
@@ -603,30 +641,26 @@ private fun SonvaHelpAndAboutBody(
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     PegelSectionCard(
-      title = strings.settingsAbout,
+      title = sonvaStrings.aboutSonva,
       icon = Icons.Rounded.Info,
       index = 0,
     ) {
       Text(
-        text = strings.aboutVersion(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+        text = "${sonvaStrings.appName} • ${
+          String.format(
+            sonvaStrings.settingsAboutVersionFmt,
+            BuildConfig.VERSION_NAME,
+            BuildConfig.VERSION_CODE,
+          )
+        }",
         style = MaterialTheme.typography.bodyLarge,
         fontWeight = FontWeight.Medium,
       )
       Text(
-        text = strings.aboutMadeBy(PegelAboutLinks.AUTHOR),
+        text = sonvaStrings.settingsAboutBody,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      Text(
-        text = strings.aboutTaglineLong,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      SonvaAboutLink(PegelAboutLinks.SITE_LABEL) { openUrl(PegelAboutLinks.SITE_URL) }
-      SonvaAboutLink("${strings.aboutLinkSource} (${PegelAboutLinks.REPO_LABEL})") {
-        openUrl(PegelAboutLinks.REPO_URL)
-      }
-      SonvaAboutLink(strings.aboutLinkChangelog) { openUrl(PegelAboutLinks.CHANGELOG_URL) }
       HorizontalDivider(
         modifier = Modifier.padding(vertical = 4.dp),
         color = MaterialTheme.colorScheme.outlineVariant,
@@ -636,42 +670,6 @@ private fun SonvaHelpAndAboutBody(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      SonvaAboutLink(PegelAboutLinks.AUTOEQ_LABEL) { openUrl(PegelAboutLinks.AUTOEQ_URL) }
-      SonvaAboutLink(strings.aboutLicense(PegelAboutLinks.LICENSE_NAME)) {
-        openUrl(PegelAboutLinks.LICENSE_URL)
-      }
-      HorizontalDivider(
-        modifier = Modifier.padding(vertical = 4.dp),
-        color = MaterialTheme.colorScheme.outlineVariant,
-      )
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clickable { openUrl(PegelAboutLinks.DONATE_URL) }
-          .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Favorite,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-          Text(strings.aboutDonate, style = MaterialTheme.typography.bodyLarge)
-          Text(
-            text = strings.aboutDonateHint,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
     }
 
     helpTopics.forEachIndexed { idx, (icon, title, body) ->
@@ -688,20 +686,4 @@ private fun SonvaHelpAndAboutBody(
       }
     }
   }
-}
-
-@Composable
-private fun SonvaAboutLink(
-  label: String,
-  onClick: () -> Unit,
-) {
-  Text(
-    text = label,
-    style = MaterialTheme.typography.bodyMedium,
-    color = MaterialTheme.colorScheme.primary,
-    textDecoration = TextDecoration.Underline,
-    modifier = Modifier
-      .clickable(onClick = onClick)
-      .padding(vertical = 4.dp),
-  )
 }

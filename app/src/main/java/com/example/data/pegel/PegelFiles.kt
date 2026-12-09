@@ -32,7 +32,7 @@ fun shareProfileIntent(context: Context, name: String, text: String): Intent {
 
 fun shareFileName(name: String): String {
   val clean = name.trim().replace(INVALID_FILE_CHARS, "-").ifEmpty { "profile" }
-  return "$clean.pegel"
+  return "$clean.sonva.json"
 }
 
-fun backupFileName(date: LocalDate = LocalDate.now()): String = "pegel-backup-$date.json"
+fun backupFileName(date: LocalDate = LocalDate.now()): String = "sonva-audio-backup-$date.json"

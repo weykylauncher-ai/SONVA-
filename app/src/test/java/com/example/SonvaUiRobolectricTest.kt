@@ -17,25 +17,19 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppLanguage
 import com.example.data.model.AudioTrack
-import com.example.data.model.EqualizerState
 import com.example.data.model.LibraryPreparationState
 import com.example.data.model.PlaybackSnapshot
 import com.example.data.model.PlaylistSummary
 import com.example.data.model.QueueSource
 import com.example.data.model.SonvaThemeMode
 import com.example.data.model.TrackSortOrder
-import com.example.data.model.VisualizerFrame
-import com.example.data.model.VisualizerStyle
 import com.example.ui.components.ConcavePlayPauseSpecKey
 import com.example.ui.components.SonvaActionPillCornerRadius
 import com.example.ui.components.SonvaBevelGlassStyle
 import com.example.ui.components.rememberSonvaBevelGlassStyle
-import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.MusicLibraryScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WelcomeScreen
@@ -554,134 +548,5 @@ class SonvaUiRobolectricTest {
       listOf(QueueSource.ARTIST, QueueSource.SMART_PLAYLIST, QueueSource.CUSTOM_PLAYLIST),
       playedSources,
     )
-  }
-
-  @Test
-  fun `equalizer sound effects rotary knobs render and update master volume, bass, and treble on drag`() {
-    var eqState by mutableStateOf(
-      EqualizerState(
-        enabled = true,
-        masterVolume = 0.7f,
-        bassDb = 0f,
-        trebleDb = 0f,
-      )
-    )
-
-    composeRule.setContent {
-      SonvaTheme(language = AppLanguage.EN) {
-        EqualizerScreen(
-          eqState = eqState,
-          visualizerFrame = VisualizerFrame(),
-          visualizerNeedsMic = false,
-          onSetVisualizerActive = {},
-          onToggleEnabled = {},
-          onSelectPreset = {},
-          onUpdateBand = { _, _ -> },
-          onUpdateEffects = { transform -> eqState = transform(eqState) },
-          onReset = {},
-          onBack = {},
-        )
-      }
-    }
-
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("eq_tab_effects").performClick()
-    composeRule.waitForIdle()
-
-    composeRule.onNodeWithTag("eq_master_volume_slider").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithTag("eq_master_volume_slider").performTouchInput { swipeRight() }
-
-    composeRule.onNodeWithTag("eq_bass_slider").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithTag("eq_bass_slider").performTouchInput { swipeRight() }
-
-    composeRule.onNodeWithTag("eq_treble_slider").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithTag("eq_treble_slider").performTouchInput { swipeRight() }
-    composeRule.waitForIdle()
-
-    assertTrue("Expected master volume > 0.7f after swipeRight (was ${eqState.masterVolume})", eqState.masterVolume > 0.7f)
-    assertTrue("Expected bassDb > 0f after swipeRight (was ${eqState.bassDb})", eqState.bassDb > 0f)
-    assertTrue("Expected trebleDb > 0f after swipeRight (was ${eqState.trebleDb})", eqState.trebleDb > 0f)
-  }
-
-  @Test
-  fun `equalizer visualizer switches styles and app bar master switch controls whole page`() {
-    composeRule.mainClock.autoAdvance = false
-    var eqState by mutableStateOf(EqualizerState(enabled = true))
-    var resetClicks = 0
-    var selectedPreset = "Flat"
-
-    composeRule.setContent {
-      SonvaTheme(language = AppLanguage.EN) {
-        EqualizerScreen(
-          eqState = eqState,
-          visualizerFrame = VisualizerFrame(
-            bins = List(32) { 0.5f },
-            peaks = List(32) { 0.7f },
-            waveform = List(64) { 0.25f },
-            bassEnergy = 0.6f,
-            beatPulse = 0.8f,
-          ),
-          visualizerNeedsMic = false,
-          onSetVisualizerActive = {},
-          onToggleEnabled = { on -> eqState = eqState.copy(enabled = on) },
-          onSelectPreset = { preset ->
-            selectedPreset = preset
-            eqState = eqState.copy(selectedPreset = preset)
-          },
-          onUpdateBand = { _, _ -> },
-          onUpdateEffects = { transform -> eqState = transform(eqState) },
-          onReset = { resetClicks++ },
-          onBack = {},
-          isPlaying = true,
-        )
-      }
-    }
-
-    composeRule.mainClock.advanceTimeByFrame()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("eq_visualizer_card").assertIsDisplayed()
-
-    // Switch visualizer styles while ON
-    composeRule.onNodeWithTag("eq_viz_style_spectrum_bars").performScrollTo().performClick()
-    composeRule.mainClock.advanceTimeByFrame()
-    composeRule.waitForIdle()
-    assertEquals(VisualizerStyle.SPECTRUM_BARS, eqState.visualizerStyle)
-
-    composeRule.onNodeWithTag("eq_viz_style_radial_pulse").performScrollTo().performClick()
-    composeRule.mainClock.advanceTimeByFrame()
-    composeRule.waitForIdle()
-    assertEquals(VisualizerStyle.RADIAL_PULSE, eqState.visualizerStyle)
-
-    composeRule.onNodeWithTag("eq_viz_style_audio_wave").performScrollTo().performClick()
-    composeRule.mainClock.advanceTimeByFrame()
-    composeRule.waitForIdle()
-    assertEquals(VisualizerStyle.AUDIO_WAVE, eqState.visualizerStyle)
-
-    // Turn OFF master switch in App Bar -> whole page controls lock down
-    composeRule.onNodeWithTag("eq_master_switch").performClick()
-    composeRule.mainClock.advanceTimeBy(400L)
-    composeRule.waitForIdle()
-    assertFalse(eqState.enabled)
-
-    composeRule.onNodeWithTag("eq_off_banner").assertIsDisplayed()
-    composeRule.onNodeWithTag("eq_reset_button").assertIsNotEnabled()
-    composeRule.onNodeWithTag("eq_save_custom_btn").assertIsNotEnabled()
-
-    // Attempting to change preset, style, or reset while OFF must have no effect
-    composeRule.onNodeWithTag("eq_preset_Rock").performClick()
-    composeRule.onNodeWithTag("eq_viz_style_mirror_symmetry").performScrollTo().performClick()
-    composeRule.mainClock.advanceTimeByFrame()
-    composeRule.waitForIdle()
-    assertEquals("Flat", selectedPreset)
-    assertEquals(VisualizerStyle.AUDIO_WAVE, eqState.visualizerStyle)
-    assertEquals(0, resetClicks)
-
-    // Turn ON master switch -> controls re-enable
-    composeRule.onNodeWithTag("eq_master_switch").performClick()
-    composeRule.mainClock.advanceTimeBy(400L)
-    composeRule.waitForIdle()
-    assertTrue(eqState.enabled)
-    composeRule.onNodeWithTag("eq_reset_button").assertIsEnabled()
-    composeRule.onNodeWithTag("eq_save_custom_btn").assertIsEnabled()
   }
 }

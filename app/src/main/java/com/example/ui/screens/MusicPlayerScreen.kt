@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -39,6 +40,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -266,6 +268,8 @@ fun MusicPlayerScreen(
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
           .padding(horizontal = 20.dp)
           .padding(bottom = 28.dp)
           .testTag("player_options_sheet"),
@@ -409,7 +413,7 @@ fun MusicPlayerScreen(
           OutlinedButton(
             onClick = {
               showOptionsSheet = false
-              shareAudioTrack(context, track)
+              shareAudioTrack(context, track, strings.shareFailedMsg)
             },
             border = BorderStroke(1.dp, palette.border),
             modifier = Modifier
@@ -442,6 +446,7 @@ fun MusicPlayerScreen(
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .navigationBarsPadding()
           .padding(horizontal = 20.dp)
           .padding(bottom = 26.dp),
       ) {
@@ -467,7 +472,9 @@ fun MusicPlayerScreen(
 
         LazyColumn(
           state = sheetQueueListState,
-          modifier = Modifier.height(400.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 360.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           itemsIndexed(playbackState.queue) { idx, qTrack ->
@@ -697,11 +704,15 @@ fun MusicPlayerScreen(
         .padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
       val isWideLandscape = maxWidth >= 640.dp || maxWidth > maxHeight
-      LaunchedEffect(isWideLandscape) {
-        if (isWideLandscape && showAddToPlaylist) {
-          showAddToPlaylist = false
-        }
+      val activeBadgeText = when {
+        playbackState.sleepTimerEndOfTrack -> strings.sleepTimerEndOfTrack
+        playbackState.sleepTimerRemainingMs > 0L -> formatDurationMs(playbackState.sleepTimerRemainingMs)
+        abs(playbackState.playbackSpeed - 1.0f) >= 0.02f -> "${playbackState.playbackSpeed}x"
+        else -> strings.nowPlaying
       }
+      val hasActiveTimerOrSpeed = playbackState.sleepTimerEndOfTrack ||
+        playbackState.sleepTimerRemainingMs > 0L ||
+        abs(playbackState.playbackSpeed - 1.0f) >= 0.02f
 
       if (!isWideLandscape) {
         // PORTRAIT FULL PLAYER (structural LTR lock preserving bounds tests + responsive 3-mode tokens)
@@ -715,19 +726,10 @@ fun MusicPlayerScreen(
               .testTag("player_portrait_layout"),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
-            val activeBadgeText = when {
-              playbackState.sleepTimerEndOfTrack -> strings.sleepTimerEndOfTrack
-              playbackState.sleepTimerRemainingMs > 0L -> formatDurationMs(playbackState.sleepTimerRemainingMs)
-              abs(playbackState.playbackSpeed - 1.0f) >= 0.02f -> "${playbackState.playbackSpeed}x"
-              else -> strings.nowPlaying
-            }
-
             PlayerTopBar(
               isFavorite = playbackState.isFavorite,
               centerBadgeText = activeBadgeText,
-              hasActiveTimerOrSpeed = playbackState.sleepTimerEndOfTrack ||
-                playbackState.sleepTimerRemainingMs > 0L ||
-                abs(playbackState.playbackSpeed - 1.0f) >= 0.02f,
+              hasActiveTimerOrSpeed = hasActiveTimerOrSpeed,
               accent = accent,
               palette = palette,
               onClose = onClose,
@@ -953,13 +955,121 @@ fun MusicPlayerScreen(
         }
 
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-          Row(
+          Column(
             modifier = Modifier
               .fillMaxSize()
               .testTag("player_landscape_layout"),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
           ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                IconButton(
+                  onClick = onClose,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("player_close_button"),
+                ) {
+                  Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = stringResource(R.string.cd_back),
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(28.dp),
+                  )
+                }
+
+                Surface(
+                  shape = RoundedCornerShape(50),
+                  color = if (hasActiveTimerOrSpeed) accent.copy(alpha = 0.18f) else palette.pillSurface,
+                  border = BorderStroke(1.dp, if (hasActiveTimerOrSpeed) accent else palette.border),
+                  onClick = { showOptionsSheet = true },
+                  modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .testTag("player_options_pill"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Tune,
+                      contentDescription = null,
+                      tint = if (hasActiveTimerOrSpeed) accent else palette.textSecondary,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                      text = activeBadgeText,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold,
+                      color = if (hasActiveTimerOrSpeed) accent else palette.textPrimary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
+
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                IconButton(
+                  onClick = { showAddToPlaylist = true },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("player_playlist_add_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    contentDescription = stringResource(R.string.cd_add_to_playlist),
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(24.dp),
+                  )
+                }
+                IconButton(
+                  onClick = onOpenEqualizer,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("player_dock_eq_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = strings.equalizer,
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(24.dp),
+                  )
+                }
+                IconButton(
+                  onClick = { onOpenCutter(track.id) },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("player_dock_cutter_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.ContentCut,
+                    contentDescription = strings.audioCutter,
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(24.dp),
+                  )
+                }
+              }
+            }
+
+            Row(
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
             // LEFT PANE: Rounded Album Art + Pill Transport Card + Artist & Title
             Column(
               modifier = Modifier
@@ -1363,6 +1473,7 @@ fun MusicPlayerScreen(
                 }
               }
             }
+          }
           }
         }
       }
