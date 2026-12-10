@@ -1,6 +1,8 @@
 package com.example.playback
 
 import android.media.audiofx.Visualizer
+import com.example.data.model.CanvasPerformanceSnapshot
+import com.example.data.model.CanvasSettings
 import com.example.data.model.VisualizerFrame
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +79,12 @@ class AndroidVisualizerEngine {
 
   private var latestWaveform: List<Float> = List(waveformPointCount) { 0f }
   private var lastPcmEmitMs = 0L
+  private var lastAudioFxEmitMs = 0L
+
+  @Volatile private var currentConfig = CanvasSettings()
+  private var framesProcessedCount = 0L
+  private var framesSkippedThrottleCount = 0L
+  private var lastComputeMicrosValue = 0L
 
   private var adaptiveCeiling = 0.22f
   private var rollingBassAvg = 0.08f
@@ -92,6 +100,23 @@ class AndroidVisualizerEngine {
   private val _permissionRequired = MutableStateFlow(false)
   val permissionRequired: StateFlow<Boolean> = _permissionRequired.asStateFlow()
 
+  private val _telemetry = MutableStateFlow(CanvasPerformanceSnapshot())
+  val telemetry: StateFlow<CanvasPerformanceSnapshot> = _telemetry.asStateFlow()
+
+  fun updateConfig(config: CanvasSettings) {
+    currentConfig = config.normalized()
+  }
+
+  private fun publishTelemetryLocked() {
+    _telemetry.value = CanvasPerformanceSnapshot(
+      isActive = active,
+      usingDirectPcm = hasPcmPipeline,
+      framesProcessed = framesProcessedCount,
+      framesSkippedThrottle = framesSkippedThrottleCount,
+      lastComputeMicros = lastComputeMicrosValue,
+    )
+  }
+
   fun setActive(enabled: Boolean) {
     active = enabled
     if (!enabled) {
@@ -100,8 +125,12 @@ class AndroidVisualizerEngine {
     } else if (hasPcmPipeline) {
       // Direct PCM pipeline handles frames without needing RECORD_AUDIO
       _permissionRequired.value = false
+      synchronized(stateLock) { publishTelemetryLocked() }
     } else if (attachedSessionId != 0) {
       attach(attachedSessionId)
+      synchronized(stateLock) { publishTelemetryLocked() }
+    } else {
+      synchronized(stateLock) { publishTelemetryLocked() }
     }
   }
 
@@ -139,6 +168,15 @@ class AndroidVisualizerEngine {
               // Skip fallback updates if direct PCM tap just delivered a fresher frame
               val now = System.currentTimeMillis()
               if (now - lastPcmFrameMs < 200L) return
+              val minInterval = currentConfig.refreshRateMode.minIntervalMs
+              if (now - lastAudioFxEmitMs < minInterval) {
+                synchronized(stateLock) {
+                  framesSkippedThrottleCount++
+                  publishTelemetryLocked()
+                }
+                return
+              }
+              lastAudioFxEmitMs = now
               _frame.value = processAudioData(
                 fft = fft,
                 waveform = null,
@@ -195,16 +233,22 @@ class AndroidVisualizerEngine {
       peakLevelSmoothed = 0f
       lastBeatMs = 0L
       _frame.value = emptyFrame(System.currentTimeMillis())
+      publishTelemetryLocked()
     }
   }
 
   /**
-   * Direct PCM feed from [SonvaPcmTapProcessor] (~60Hz throttled, zero-allocation FFT).
+   * Direct PCM feed from [SonvaPcmTapProcessor] (throttle configurable 60Hz/30Hz, zero-allocation FFT).
    */
   fun onPcmSamples(samples: FloatArray, sampleRateHz: Int, nowMs: Long = System.currentTimeMillis()) {
     if (!active || samples.size < fftSize) return
+    val minInterval = currentConfig.refreshRateMode.minIntervalMs
     val frame = synchronized(stateLock) {
-      if (nowMs - lastPcmEmitMs < 16L) return
+      if (nowMs - lastPcmEmitMs < minInterval) {
+        framesSkippedThrottleCount++
+        return
+      }
+      val startNs = System.nanoTime()
       lastPcmEmitMs = nowMs
       lastPcmFrameMs = nowMs
 
@@ -231,12 +275,16 @@ class AndroidVisualizerEngine {
         samples[sIdx].coerceIn(-1f, 1f)
       }
 
-      computeMusicalFrame(
+      val computed = computeMusicalFrame(
         fftBins = half,
         samplingRateHz = sampleRateHz.toDouble().coerceIn(8000.0, 96000.0),
         waveformPeak = samplePeak,
         nowMs = nowMs,
       )
+      lastComputeMicrosValue = ((System.nanoTime() - startNs) / 1000L).coerceAtLeast(0L)
+      framesProcessedCount++
+      publishTelemetryLocked()
+      computed
     }
     _permissionRequired.value = false
     _frame.value = frame
@@ -363,6 +411,10 @@ class AndroidVisualizerEngine {
   ): VisualizerFrame {
     ensureBandEdgeCache(fftBins, samplingRateHz)
 
+    val cfg = currentConfig
+    val sensitivity = cfg.sensitivity
+    val tilt = cfg.frequencyTilt
+
     var framePeakEnergy = 0f
     for (band in 0 until bandCount) {
       val startIdx = cachedStartIdx[band]
@@ -375,7 +427,12 @@ class AndroidVisualizerEngine {
         count++
       }
       val rms = if (count > 0) sqrt(sumSq / count).toFloat() else 0f
-      val compensated = rms * cachedPerceptualGain[band]
+      val tiltGain = when {
+        band <= 5 -> tilt.bassGain
+        band <= 18 -> tilt.midGain
+        else -> tilt.highGain
+      }
+      val compensated = rms * cachedPerceptualGain[band] * sensitivity * tiltGain
       rawBandEnergies[band] = compensated
       if (compensated > framePeakEnergy) {
         framePeakEnergy = compensated
@@ -389,13 +446,15 @@ class AndroidVisualizerEngine {
       max(0.14f, adaptiveCeiling * 0.992f)
     }
     val normDenom = adaptiveCeiling.coerceAtLeast(0.12f)
+    val attackCoeff = cfg.smoothing.attackCoeff
+    val decayCoeff = cfg.smoothing.decayCoeff
 
     for (band in 0 until bandCount) {
       val normalized = (rawBandEnergies[band] / normDenom).coerceIn(0f, 1.4f)
       val logCompressed = (ln(1f + normalized * 6.5f) / ln(7.5f)).coerceIn(0f, 1f)
 
       val prev = smoothedBins[band]
-      val coeff = if (logCompressed > prev) 0.68f else 0.25f
+      val coeff = if (logCompressed > prev) attackCoeff else decayCoeff
       val next = (prev + (logCompressed - prev) * coeff).coerceIn(0f, 1f)
       smoothedBins[band] = next
 

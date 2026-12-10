@@ -41,6 +41,7 @@ import com.example.data.pegel.PegelSettings
 import com.example.data.pegel.PegelSettingsStore
 import com.example.data.pegel.SonvaPegelDatabase
 import com.example.data.pegel.SonvaPegelRepository
+import com.example.playback.MediaEngineHolder
 import com.example.playback.PegelRuntimeStatus
 import com.example.playback.PegelSessionStrategy
 import com.example.playback.pegel.BAND_CENTERS_HZ
@@ -103,6 +104,11 @@ class SonvaAudioIntegrationTest {
 
   @After
   fun tearDown() {
+    val active = MediaEngineHolder.player
+    MediaEngineHolder.detachFromService(active)
+    runCatching { active?.release() }
+    MediaEngineHolder.applyPegelSettings(PegelSettings(enabled = false), persist = false)
+    MediaEngineHolder.applySoundState(SoundState(), persist = false)
     vmStores.forEach { it.clear() }
     vmStores.clear()
     db.close()
@@ -642,6 +648,7 @@ class SonvaAudioIntegrationTest {
     }
 
     playerVm.setVisualizerStyle(VisualizerStyle.MIRROR_SYMMETRY)
+    awaitUi(playerVm.visualizerStyle) { it == VisualizerStyle.MIRROR_SYMMETRY }
     awaitUi(playerVm.equalizerState) { it.visualizerStyle == VisualizerStyle.MIRROR_SYMMETRY }
     org.robolectric.shadows.ShadowLooper.idleMainLooper()
 
@@ -789,5 +796,130 @@ class SonvaAudioIntegrationTest {
     }
     val afterReset = awaitUi(soundVm.ui) { !it.state.bassOn || it.state.bassStrength == 0f }
     assertEquals(0f, afterReset.state.bassStrength, 0.01f)
+  }
+
+  @Test
+  fun `7 - Selecting a Reverb room or enabling Reverb switch while engine is disabled auto-activates engine and reverbProcessor`() {
+    val repo = newRepository("sonva_reverb_auto_enable")
+    runBlocking { repo.updateSettings { it.copy(enabled = false) } }
+    MediaEngineHolder.getOrCreatePlayer(context)
+    MediaEngineHolder.applyPegelSettings(PegelSettings(enabled = false), persist = false)
+    MediaEngineHolder.applySoundState(SoundState(reverb = ReverbRoom.NONE), persist = false)
+
+    val statusFlow = MutableStateFlow(
+      PegelRuntimeStatus(
+        masterEnabled = false,
+        strategy = PegelSessionStrategy.PRIVATE_SESSION,
+        target = Target.Players(listOf(context.packageName)),
+        chainStatus = ChainStatus(dynamics = true, virtualizer = true, reverb = true),
+      ),
+    )
+    val owner = newVmStore()
+    val soundVm = ViewModelProvider(
+      owner,
+      viewModelFactory {
+        initializer {
+          PegelSoundViewModel(
+            application = app,
+            repository = repo,
+            runtimeStatusFlow = statusFlow,
+            onApplySound = { s, id ->
+              MediaEngineHolder.applySoundState(s, activeProfileId = id, persist = false)
+            },
+            onApplySettings = { cfg ->
+              MediaEngineHolder.applyPegelSettings(cfg, persist = false)
+            },
+            onApplyMasterVolume = {},
+          )
+        }
+      },
+    )[PegelSoundViewModel::class.java]
+    val profilesVm = ViewModelProvider(
+      owner,
+      viewModelFactory {
+        initializer {
+          PegelProfilesViewModel(
+            application = app,
+            repository = repo,
+            activeDeviceFlow = MutableStateFlow(null),
+            onSyncSnapshot = {},
+          )
+        }
+      },
+    )[PegelProfilesViewModel::class.java]
+
+    composeRule.setContent {
+      val soundUi by soundVm.ui.collectAsStateWithLifecycle()
+      SonvaTheme(themeMode = SonvaThemeMode.DARK, language = AppLanguage.EN) {
+        SonvaAudioScreenContent(
+          language = AppLanguage.EN,
+          onSetLanguage = {},
+          soundUi = soundUi,
+          playbackState = PlaybackSnapshot(),
+          visualizerFrame = VisualizerFrame(),
+          visualizerNeedsMic = false,
+          visualizerStyle = VisualizerStyle.LED_MATRIX,
+          micGranted = true,
+          profilesVm = profilesVm,
+          onBack = {},
+          onOpenFullPlayer = {},
+          onMiniPlayPause = {},
+          onMiniNext = {},
+          onMiniPrevious = {},
+          onSelectVisualizerStyle = {},
+          onRequestMicPermission = {},
+          onSetPegelEnabled = soundVm::setEnabled,
+          onToggleEq = { checked -> soundVm.mutate { it.copy(eqOn = checked) } },
+          onBandGainChange = soundVm::setGain,
+          onSelectPreset = soundVm::selectPreset,
+          onResetEqualizer = soundVm::resetEqualizer,
+          onSaveCustomPreset = soundVm::saveAsPreset,
+          onDeletePreset = soundVm::deletePreset,
+          onMutateSound = soundVm::mutate,
+          onMasterVolumeChange = soundVm::setMasterVolumePercent,
+        )
+      }
+    }
+
+    composeRule.waitForIdle()
+    assertFalse(soundVm.ui.value.enabled)
+    assertEquals(ReverbRoom.NONE, MediaEngineHolder.reverbProcessor.currentRoom)
+
+    composeRule.onNodeWithTag("sonva_tab_knobs").performClick()
+    composeRule.waitForIdle()
+
+    // Tap room 5 (LARGE_HALL) while engine is disabled -> engine auto-activates and reverbProcessor engages
+    composeRule.onNodeWithTag("sonva_reverb_btn_5").performScrollTo().performClick()
+    val afterSelect = awaitUi(soundVm.ui) {
+      it.enabled &&
+        it.state.reverb == ReverbRoom.LARGE_HALL &&
+        MediaEngineHolder.reverbProcessor.currentRoom == ReverbRoom.LARGE_HALL
+    }
+    assertTrue(afterSelect.enabled)
+    assertEquals(ReverbRoom.LARGE_HALL, MediaEngineHolder.reverbProcessor.currentRoom)
+
+    // Disable master engine externally while LARGE_HALL stays selected, then turn Reverb switch OFF:
+    // turning Reverb OFF must NOT re-enable the master audio engine.
+    soundVm.setEnabled(false)
+    awaitUi(soundVm.ui) {
+      !it.enabled && MediaEngineHolder.reverbProcessor.currentRoom == ReverbRoom.NONE
+    }
+    assertEquals(ReverbRoom.NONE, MediaEngineHolder.reverbProcessor.currentRoom)
+
+    composeRule.onNodeWithTag("sonva_reverb_switch").performScrollTo().performClick()
+    val afterSwitchOff = awaitUi(soundVm.ui) { it.state.reverb == ReverbRoom.NONE }
+    org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    assertFalse(afterSwitchOff.enabled)
+    assertEquals(ReverbRoom.NONE, MediaEngineHolder.reverbProcessor.currentRoom)
+
+    // Turning Reverb switch back ON while engine is disabled auto-activates engine & restores LARGE_HALL
+    composeRule.onNodeWithTag("sonva_reverb_switch").performScrollTo().performClick()
+    val afterSwitchOn = awaitUi(soundVm.ui) {
+      it.enabled &&
+        it.state.reverb == ReverbRoom.LARGE_HALL &&
+        MediaEngineHolder.reverbProcessor.currentRoom == ReverbRoom.LARGE_HALL
+    }
+    assertTrue(afterSwitchOn.enabled)
+    assertEquals(ReverbRoom.LARGE_HALL, MediaEngineHolder.reverbProcessor.currentRoom)
   }
 }

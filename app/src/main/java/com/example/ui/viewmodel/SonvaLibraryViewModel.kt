@@ -2,8 +2,10 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.media.AudioScanResult
 import com.example.data.media.MediaStoreRepository
 import com.example.data.model.AmbiguousVideoMatch
 import com.example.data.model.AppLanguage
@@ -27,15 +29,30 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.playback.MediaEngineHolder
 import com.example.playback.NewAudioMonitorScheduler
 import com.example.playback.NewAudioNotificationHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
+
+private data class TrackDisplayRequest(
+  val tracks: List<AudioTrack>,
+  val query: String,
+  val sort: TrackSortOrder,
+  val savedOrder: List<String>,
+  val optimisticOrder: List<String>?,
+)
 
 @OptIn(FlowPreview::class)
 class SonvaLibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -47,9 +64,17 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     context = ctx,
     prefs = prefs,
     scope = viewModelScope,
+    computeDispatcher = Dispatchers.Default,
   )
 
   private val _rawAudioTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
+
+  private val audioScanSeq = AtomicLong(0L)
+  private var activeAudioScanJob: Job? = null
+  private var activeAllMediaScanJob: Job? = null
+
+  @VisibleForTesting
+  internal var audioScanOverrideForTesting: (suspend () -> List<AudioTrack>)? = null
 
   val minAudioDurationSec: StateFlow<Int> = prefs.minAudioDurationSecFlow
     .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
@@ -57,7 +82,12 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
   val profileAvatarPath: StateFlow<String?> = prefs.profileAvatarPathFlow
     .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-  val playbackBehavior: StateFlow<PlaybackBehaviorSettings> = prefs.playbackBehaviorFlow
+  val playbackBehaviorLoaded: StateFlow<PlaybackBehaviorSettings?> = prefs.playbackBehaviorFlow
+    .map<PlaybackBehaviorSettings, PlaybackBehaviorSettings?> { it }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+  val playbackBehavior: StateFlow<PlaybackBehaviorSettings> = playbackBehaviorLoaded
+    .map { it ?: PlaybackBehaviorSettings() }
     .stateIn(viewModelScope, SharingStarted.Eagerly, PlaybackBehaviorSettings())
 
   private val _cacheStats = MutableStateFlow(CacheStorageStats())
@@ -68,7 +98,10 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     minAudioDurationSec,
   ) { tracks, minSec ->
     if (minSec <= 0) tracks else tracks.filter { it.durationMs >= minSec * 1000L }
-  }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+  }
+    .flowOn(Dispatchers.Default)
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
   private val _prepState = MutableStateFlow(LibraryPreparationState(isPreparing = true))
   val prepState: StateFlow<LibraryPreparationState> = _prepState.asStateFlow()
@@ -101,7 +134,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     .stateIn(viewModelScope, SharingStarted.Eagerly, AppLanguage.AR)
 
   val themeMode = prefs.themeModeFlow
-    .stateIn(viewModelScope, SharingStarted.Eagerly, SonvaThemeMode.COLORFUL)
+    .stateIn(viewModelScope, SharingStarted.Eagerly, SonvaThemeMode.DARK)
 
   val backgroundSettings = prefs.backgroundSettingsFlow
     .stateIn(viewModelScope, SharingStarted.Eagerly, BackgroundSettings())
@@ -139,15 +172,36 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     orderCoordinator.optimisticOrderIds,
   ) { tracks, query, sort, savedOrder, optimisticOrder ->
     orderCoordinator.onSavedOrderObserved(savedOrder)
-    orderCoordinator.computeDisplayedTracks(
+    TrackDisplayRequest(
       tracks = tracks,
       query = query,
-      sortOrder = sort,
+      sort = sort,
       savedOrder = savedOrder,
       optimisticOrder = optimisticOrder,
-      filterAndSort = ::filterAndSortTracks,
     )
-  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+  }
+    .distinctUntilChanged { old, new ->
+      if (old.tracks !== new.tracks) return@distinctUntilChanged false
+      if (old.query != new.query || old.sort != new.sort) return@distinctUntilChanged false
+      if (new.sort == TrackSortOrder.DEFAULT && new.query.isBlank()) {
+        old.savedOrder == new.savedOrder && old.optimisticOrder == new.optimisticOrder
+      } else {
+        true
+      }
+    }
+    .map { req ->
+      orderCoordinator.computeDisplayedTracks(
+        tracks = req.tracks,
+        query = req.query,
+        sortOrder = req.sort,
+        savedOrder = req.savedOrder,
+        optimisticOrder = req.optimisticOrder,
+        filterAndSort = ::filterAndSortTracks,
+      )
+    }
+    .flowOn(Dispatchers.Default)
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   val filteredVideos: StateFlow<List<VideoItem>> = videoController.displayedVideos
   val hiddenVideos: StateFlow<List<VideoItem>> = videoController.hiddenVideos
@@ -165,18 +219,27 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
   val selectedHiddenUris: StateFlow<Set<String>> = videoController.selectedHiddenUris
   val vaultLockState: StateFlow<HiddenVaultLockState> = videoController.vaultLockState
 
-  val artistsGrouped: StateFlow<List<Pair<String, List<AudioTrack>>>> = combine(audioTracks) { arr ->
-    val list = arr[0]
-    list.groupBy { it.displayArtist }
-      .toList()
-      .sortedByDescending { it.second.size }
-  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+  val artistsGrouped: StateFlow<List<Pair<String, List<AudioTrack>>>> = audioTracks
+    .map { list ->
+      if (list.isEmpty()) return@map emptyList()
+      list.groupBy { it.displayArtist }
+        .toList()
+        .sortedByDescending { it.second.size }
+    }
+    .flowOn(Dispatchers.Default)
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   val customPlaylists: StateFlow<List<PlaylistSummary>> = combine(
     _rawAudioTracks,
     customPlaylistsMap,
   ) { tracks, map ->
-    val byId = tracks.associateBy { it.id }
+    if (map.isEmpty()) return@combine emptyList()
+    val byId = HashMap<String, AudioTrack>(tracks.size * 2)
+    for (i in tracks.indices) {
+      val t = tracks[i]
+      byId[t.id] = t
+    }
     map.entries.map { (name, ids) ->
       PlaylistSummary(
         name = name,
@@ -184,12 +247,45 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
         isSmart = false,
       )
     }
-  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+  }
+    .flowOn(Dispatchers.Default)
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val favoriteTracksState: StateFlow<List<AudioTrack>> = combine(
+    _rawAudioTracks,
+    favoriteIds,
+  ) { tracks, favs ->
+    computeFavoriteTracks(tracks, favs)
+  }
+    .flowOn(Dispatchers.Default)
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  val mostPlayedTracksState: StateFlow<List<AudioTrack>> = combine(
+    _rawAudioTracks,
+    playCounts,
+  ) { tracks, counts ->
+    computeMostPlayedTracks(tracks, counts)
+  }
+    .flowOn(Dispatchers.Default)
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  val recentlyPlayedTracksState: StateFlow<List<AudioTrack>> = combine(
+    _rawAudioTracks,
+    lastPlayedAt,
+  ) { tracks, recent ->
+    computeRecentlyPlayedTracks(tracks, recent)
+  }
+    .flowOn(Dispatchers.Default)
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
   init {
     viewModelScope.launch {
       _startupDecision.value = prefs.resolveAndMarkStartupState()
-      MediaEngineHolder.ensureServiceStarted(ctx)
+      MediaEngineHolder.prepareForAppLaunch(ctx)
       val cachedAudio = MediaStoreRepository.loadCachedAudio(ctx)
       if (cachedAudio.isNotEmpty()) _rawAudioTracks.value = cachedAudio
       videoController.loadCachedAndReconcile()
@@ -207,11 +303,11 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     }
 
     viewModelScope.launch {
-      MediaStoreRepository.observeMediaChanges(ctx)
+      MediaStoreRepository.observeAudioMediaChanges(ctx)
         .debounce(700L)
         .collect {
           if (MediaStoreRepository.hasAudioPermission(ctx)) {
-            scanAudioOnly()
+            triggerAudioOnlyScan()
           }
         }
     }
@@ -228,7 +324,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
 
     viewModelScope.launch {
       prefs.notificationSettingsFlow.collect { settings ->
-        NewAudioMonitorScheduler.syncSchedule(ctx, settings.enabled)
+        runCatching { NewAudioMonitorScheduler.syncSchedule(ctx, settings.enabled) }
       }
     }
 
@@ -251,43 +347,110 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     videoController.refreshVideoPermissionStatus()
   }
 
-  private suspend fun scanAudioOnly() {
-    if (!MediaStoreRepository.hasAudioPermission(ctx)) return
-    val scannedAudio = MediaStoreRepository.scanAudio(ctx)
-    _rawAudioTracks.value = scannedAudio
-    _prepState.value = _prepState.value.copy(
-      isPreparing = false,
-      audioCount = scannedAudio.size,
-    )
-    _cacheStats.value = prefs.computeCacheStats()
-    NewAudioNotificationHelper.syncAndNotifyIfNeeded(ctx, scannedAudio)
+  private suspend fun executeAudioScan(forceFullScan: Boolean = false): AudioScanResult {
+    val override = audioScanOverrideForTesting
+    if (override != null) {
+      val tracks = override.invoke()
+      val changed = tracks != _rawAudioTracks.value
+      return AudioScanResult(
+        tracks = tracks,
+        skippedByGeneration = false,
+        tracksChanged = changed,
+      )
+    }
+    return MediaStoreRepository.scanAudioWithResult(ctx, forceFullScan = forceFullScan)
+  }
+
+  @VisibleForTesting
+  internal fun triggerAudioOnlyScan(forceFullScan: Boolean = false): Job {
+    activeAudioScanJob?.cancel()
+    activeAllMediaScanJob?.cancel()
+    val scanToken = audioScanSeq.incrementAndGet()
+    val job = viewModelScope.launch {
+      try {
+        if (audioScanOverrideForTesting == null && !MediaStoreRepository.hasAudioPermission(ctx)) {
+          return@launch
+        }
+        val scanResult = executeAudioScan(forceFullScan = forceFullScan)
+        if (audioScanSeq.get() != scanToken) return@launch
+        val scannedAudio = scanResult.tracks
+        val listChanged = scannedAudio != _rawAudioTracks.value
+        if (listChanged) {
+          _rawAudioTracks.value = scannedAudio
+        }
+        val prep = _prepState.value
+        if (prep.isPreparing || prep.audioCount != scannedAudio.size) {
+          _prepState.value = prep.copy(
+            isPreparing = false,
+            audioCount = scannedAudio.size,
+          )
+        }
+        if (listChanged || scanResult.tracksChanged) {
+          _cacheStats.value = prefs.computeCacheStats()
+          if (audioScanSeq.get() != scanToken) return@launch
+          NewAudioNotificationHelper.syncAndNotifyIfNeeded(ctx, scannedAudio)
+          com.example.playback.events.SonvaEventBus.emit(
+            com.example.playback.events.SonvaDomainEvent.MediaLibrarySynced(
+              audioCount = scannedAudio.size,
+              videoCount = videoController.displayedVideos.value.size,
+            )
+          )
+        }
+      } catch (e: CancellationException) {
+        throw e
+      }
+    }
+    activeAudioScanJob = job
+    return job
   }
 
   fun scanAllMedia() {
-    viewModelScope.launch {
-      val hasAudio = MediaStoreRepository.hasAudioPermission(ctx)
-      val hasVideo = MediaStoreRepository.hasVideoPermission(ctx)
-      _hasMediaPermissions.value = hasAudio
-      videoController.refreshVideoPermissionStatus()
-      if (!hasAudio && !hasVideo) {
-        _prepState.value = _prepState.value.copy(isPreparing = false)
-        return@launch
+    activeAudioScanJob?.cancel()
+    activeAllMediaScanJob?.cancel()
+    val scanToken = audioScanSeq.incrementAndGet()
+    activeAllMediaScanJob = viewModelScope.launch {
+      try {
+        val hasAudio = MediaStoreRepository.hasAudioPermission(ctx)
+        val hasVideo = MediaStoreRepository.hasVideoPermission(ctx)
+        _hasMediaPermissions.value = hasAudio
+        videoController.refreshVideoPermissionStatus()
+        if (!hasAudio && !hasVideo) {
+          _prepState.value = _prepState.value.copy(isPreparing = false)
+          return@launch
+        }
+        _prepState.value = _prepState.value.copy(isPreparing = true)
+        val scanResult = if (hasAudio) executeAudioScan() else null
+        if (audioScanSeq.get() != scanToken) return@launch
+        val scannedAudio = scanResult?.tracks ?: _rawAudioTracks.value
+        val audioChanged = hasAudio && scannedAudio != _rawAudioTracks.value
+        if (hasAudio) {
+          if (audioChanged) {
+            _rawAudioTracks.value = scannedAudio
+          }
+          if (audioChanged || scanResult?.tracksChanged == true) {
+            NewAudioNotificationHelper.syncAndNotifyIfNeeded(ctx, scannedAudio)
+          }
+        }
+        if (hasVideo) {
+          videoController.syncVideos()
+        }
+        if (audioScanSeq.get() != scanToken) return@launch
+        val visibleVideos = videoController.displayedVideos.value.size
+        _prepState.value = LibraryPreparationState(
+          isPreparing = false,
+          audioCount = scannedAudio.size,
+          videoCount = visibleVideos + videoController.rawHiddenVideos.value.size,
+        )
+        _cacheStats.value = prefs.computeCacheStats()
+        com.example.playback.events.SonvaEventBus.emit(
+          com.example.playback.events.SonvaDomainEvent.MediaLibrarySynced(
+            audioCount = scannedAudio.size,
+            videoCount = visibleVideos,
+          )
+        )
+      } catch (e: CancellationException) {
+        throw e
       }
-      _prepState.value = _prepState.value.copy(isPreparing = true)
-      val scannedAudio = if (hasAudio) MediaStoreRepository.scanAudio(ctx) else _rawAudioTracks.value
-      if (hasAudio) {
-        _rawAudioTracks.value = scannedAudio
-        NewAudioNotificationHelper.syncAndNotifyIfNeeded(ctx, scannedAudio)
-      }
-      if (hasVideo) {
-        videoController.syncVideos()
-      }
-      _prepState.value = LibraryPreparationState(
-        isPreparing = false,
-        audioCount = scannedAudio.size,
-        videoCount = videoController.displayedVideos.value.size + videoController.rawHiddenVideos.value.size,
-      )
-      _cacheStats.value = prefs.computeCacheStats()
     }
   }
 
@@ -432,6 +595,7 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
   fun clearAppCache(onCompleted: () -> Unit = {}) {
     viewModelScope.launch {
       _cacheStats.value = prefs.clearAppCache()
+      MediaStoreRepository.resetRuntimeCachesForTesting(ctx)
       onCompleted()
     }
   }
@@ -474,27 +638,19 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
 
   override fun onCleared() {
     super.onCleared()
+    activeAudioScanJob?.cancel()
+    activeAllMediaScanJob?.cancel()
     videoController.clearAllTasks()
   }
 
-  fun favoriteTracks(): List<AudioTrack> {
-    val favs = favoriteIds.value
-    return _rawAudioTracks.value.filter { favs.contains(it.id) }
-  }
+  fun favoriteTracks(): List<AudioTrack> =
+    computeFavoriteTracks(_rawAudioTracks.value, favoriteIds.value)
 
-  fun mostPlayedTracks(): List<AudioTrack> {
-    val counts = playCounts.value
-    return _rawAudioTracks.value
-      .filter { (counts[it.id] ?: 0) > 0 }
-      .sortedByDescending { counts[it.id] ?: 0 }
-  }
+  fun mostPlayedTracks(): List<AudioTrack> =
+    computeMostPlayedTracks(_rawAudioTracks.value, playCounts.value)
 
-  fun recentlyPlayedTracks(): List<AudioTrack> {
-    val recent = lastPlayedAt.value
-    return _rawAudioTracks.value
-      .filter { (recent[it.id] ?: 0L) > 0L }
-      .sortedByDescending { recent[it.id] ?: 0L }
-  }
+  fun recentlyPlayedTracks(): List<AudioTrack> =
+    computeRecentlyPlayedTracks(_rawAudioTracks.value, lastPlayedAt.value)
 
   fun createPlaylist(name: String) {
     viewModelScope.launch { prefs.createPlaylist(name) }
@@ -522,36 +678,119 @@ class SonvaLibraryViewModel(application: Application) : AndroidViewModel(applica
     viewModelScope.launch { prefs.addTracksToPlaylist(playlistName, listOf(trackId)) }
   }
 
+  fun addTracksToPlaylist(playlistName: String, trackIds: List<String>) {
+    viewModelScope.launch { prefs.addTracksToPlaylist(playlistName, trackIds) }
+  }
+
   fun removeTrackFromPlaylist(playlistName: String, trackId: String) {
-    val current = customPlaylistsMap.value[playlistName].orEmpty().filterNot { it == trackId }
-    viewModelScope.launch { prefs.updatePlaylistTracks(playlistName, current) }
+    viewModelScope.launch { prefs.removeTrackFromPlaylist(playlistName, trackId) }
   }
 
   companion object {
+    internal fun computeFavoriteTracks(
+      tracks: List<AudioTrack>,
+      favs: Set<String>,
+    ): List<AudioTrack> {
+      if (favs.isEmpty() || tracks.isEmpty()) return emptyList()
+      return tracks.filter { favs.contains(it.id) }
+    }
+
+    internal fun computeMostPlayedTracks(
+      tracks: List<AudioTrack>,
+      counts: Map<String, Int>,
+    ): List<AudioTrack> {
+      if (counts.isEmpty() || tracks.isEmpty()) return emptyList()
+      val filtered = ArrayList<AudioTrack>()
+      for (i in tracks.indices) {
+        val t = tracks[i]
+        if ((counts[t.id] ?: 0) > 0) filtered.add(t)
+      }
+      if (filtered.size <= 1) return filtered
+      val scoreArr = IntArray(filtered.size) { idx -> counts[filtered[idx].id] ?: 0 }
+      val indices = Array(filtered.size) { it }
+      java.util.Arrays.sort(indices) { a, b -> scoreArr[b].compareTo(scoreArr[a]) }
+      return ArrayList<AudioTrack>(filtered.size).apply {
+        for (idx in indices) add(filtered[idx])
+      }
+    }
+
+    internal fun computeRecentlyPlayedTracks(
+      tracks: List<AudioTrack>,
+      recent: Map<String, Long>,
+    ): List<AudioTrack> {
+      if (recent.isEmpty() || tracks.isEmpty()) return emptyList()
+      val filtered = ArrayList<AudioTrack>()
+      for (i in tracks.indices) {
+        val t = tracks[i]
+        if ((recent[t.id] ?: 0L) > 0L) filtered.add(t)
+      }
+      if (filtered.size <= 1) return filtered
+      val timeArr = LongArray(filtered.size) { idx -> recent[filtered[idx].id] ?: 0L }
+      val indices = Array(filtered.size) { it }
+      java.util.Arrays.sort(indices) { a, b -> timeArr[b].compareTo(timeArr[a]) }
+      return ArrayList<AudioTrack>(filtered.size).apply {
+        for (idx in indices) add(filtered[idx])
+      }
+    }
+
     fun filterAndSortTracks(
       tracks: List<AudioTrack>,
       query: String,
       sort: TrackSortOrder,
       savedOrder: List<String>,
     ): List<AudioTrack> {
-      val cleanQuery = query.trim().lowercase()
+      val cleanQuery = query.trim()
       val filtered = if (cleanQuery.isEmpty()) {
         tracks
       } else {
         tracks.filter {
-          it.displayTitle.lowercase().contains(cleanQuery) ||
-            it.displayArtist.lowercase().contains(cleanQuery) ||
-            it.album.lowercase().contains(cleanQuery)
+          it.displayTitle.contains(cleanQuery, ignoreCase = true) ||
+            it.displayArtist.contains(cleanQuery, ignoreCase = true) ||
+            it.album.contains(cleanQuery, ignoreCase = true)
         }
       }
+      val n = filtered.size
+      if (n <= 1) return filtered
+
       return when (sort) {
-        TrackSortOrder.TITLE -> filtered.sortedBy { it.displayTitle.lowercase() }
-        TrackSortOrder.ARTIST -> filtered.sortedBy { it.displayArtist.lowercase() }
+        TrackSortOrder.TITLE -> {
+          val keys = Array(n) { i -> filtered[i].displayTitle.lowercase() }
+          val indices = Array(n) { it }
+          java.util.Arrays.sort(indices) { a, b -> keys[a].compareTo(keys[b]) }
+          ArrayList<AudioTrack>(n).apply {
+            for (idx in indices) add(filtered[idx])
+          }
+        }
+        TrackSortOrder.ARTIST -> {
+          val keys = Array(n) { i -> filtered[i].displayArtist.lowercase() }
+          val indices = Array(n) { it }
+          java.util.Arrays.sort(indices) { a, b -> keys[a].compareTo(keys[b]) }
+          ArrayList<AudioTrack>(n).apply {
+            for (idx in indices) add(filtered[idx])
+          }
+        }
         TrackSortOrder.DEFAULT -> {
-          if (savedOrder.isEmpty()) filtered
-          else {
-            val rank = savedOrder.withIndex().associate { it.value to it.index }
-            filtered.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+          if (savedOrder.isEmpty()) return filtered
+          val rank = HashMap<String, Int>(savedOrder.size * 2)
+          for (idx in savedOrder.indices) {
+            rank.putIfAbsent(savedOrder[idx], idx)
+          }
+          val ranks = IntArray(n)
+          var alreadyStrictlyOrdered = true
+          var prevRank = -1
+          for (i in 0 until n) {
+            val r = rank[filtered[i].id] ?: Int.MAX_VALUE
+            ranks[i] = r
+            if (r == Int.MAX_VALUE || r <= prevRank) {
+              alreadyStrictlyOrdered = false
+            }
+            prevRank = r
+          }
+          if (alreadyStrictlyOrdered) return filtered
+          val indices = Array(n) { it }
+          java.util.Arrays.sort(indices) { a, b -> ranks[a].compareTo(ranks[b]) }
+          ArrayList<AudioTrack>(n).apply {
+            for (idx in indices) add(filtered[idx])
           }
         }
       }

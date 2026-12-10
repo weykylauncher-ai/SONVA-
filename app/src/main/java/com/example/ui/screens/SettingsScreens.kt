@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -152,6 +153,7 @@ fun SettingsScreen(
   onOpenHiddenVault: () -> Unit = {},
   onExportBackupJson: (suspend () -> String)? = null,
   onImportBackupJson: (suspend (String) -> Boolean)? = null,
+  onOpenAura: (() -> Unit)? = null,
 ) {
   val strings = LocalSonvaStrings.current
   val glass = LocalSonvaGlass.current
@@ -930,6 +932,18 @@ fun SettingsScreen(
               testTag = "settings_open_vault_tile",
               onClick = onOpenHiddenVault,
             )
+
+            if (onOpenAura != null) {
+              HorizontalDivider(color = palette.border.copy(alpha = 0.55f))
+              SettingsRowItem(
+                icon = Icons.Rounded.AutoAwesome,
+                title = strings.auraSettingsTitle,
+                subtitle = strings.auraSettingsSubtitle,
+                palette = palette,
+                testTag = "settings_aura_tile",
+                onClick = onOpenAura,
+              )
+            }
           }
         }
 

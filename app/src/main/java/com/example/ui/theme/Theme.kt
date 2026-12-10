@@ -42,16 +42,16 @@ data class SonvaGlassTokens(
 
 val LocalSonvaGlass = staticCompositionLocalOf {
   SonvaGlassTokens(
-    themeMode = SonvaThemeMode.COLORFUL,
+    themeMode = SonvaThemeMode.DARK,
     isLight = false,
-    cardFill = Color.White.copy(alpha = 0.12f),
-    cardElevatedFill = Color.White.copy(alpha = 0.18f),
-    cardBorder = Color.White.copy(alpha = 0.20f),
-    pillFill = Color.White.copy(alpha = 0.14f),
+    cardFill = Color(0xFF0B0B0D),
+    cardElevatedFill = Color(0xFF151518),
+    cardBorder = Color.White.copy(alpha = 0.12f),
+    pillFill = Color.White.copy(alpha = 0.08f),
     textPrimary = Color(0xFFF6F8FC),
-    textSecondary = Color(0xFFB8C2D4),
-    textMuted = Color(0xFF8390A7),
-    scrimOverlay = Color.Black.copy(alpha = 0.36f),
+    textSecondary = Color(0xFFB5C0D2),
+    textMuted = Color(0xFF7D899E),
+    scrimOverlay = Color.Black.copy(alpha = 0.72f),
   )
 }
 
@@ -71,7 +71,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 @Composable
 fun SonvaTheme(
-  themeMode: SonvaThemeMode = SonvaThemeMode.COLORFUL,
+  themeMode: SonvaThemeMode = SonvaThemeMode.DARK,
   accentColorArgb: Long = 0xFFFF9D2EL,
   language: AppLanguage = AppLanguage.AR,
   content: @Composable () -> Unit,

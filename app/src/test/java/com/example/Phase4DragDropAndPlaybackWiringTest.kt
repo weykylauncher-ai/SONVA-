@@ -959,12 +959,13 @@ class Phase4DragDropAndPlaybackWiringTest {
   }
 
   @Test
-  fun `artist detail screen preserves playback behavior`() {
+  fun `artist detail screen displays hero header, All Songs style play and shuffle row, and plays tracks`() {
     val tracks = sampleTracks(2)
     var artistPlayIndex = -1
+    var shuffleCalls = 0
 
     composeRule.setContent {
-      SonvaTheme(language = AppLanguage.EN) {
+      SonvaTheme(language = AppLanguage.AR) {
         ArtistDetailScreen(
           artistName = "Artist 1",
           tracks = tracks,
@@ -973,7 +974,7 @@ class Phase4DragDropAndPlaybackWiringTest {
           playbackState = PlaybackSnapshot(),
           onBack = {},
           onPlayQueue = { _, idx -> artistPlayIndex = idx },
-          onShuffleAll = {},
+          onShuffleAll = { shuffleCalls++ },
           onToggleFavorite = {},
           onAddTrackToPlaylist = { _, _ -> },
           onCreatePlaylist = {},
@@ -989,15 +990,28 @@ class Phase4DragDropAndPlaybackWiringTest {
     }
 
     composeRule.waitForIdle()
+    val heroBounds = composeRule.onNodeWithTag("detail_hero_header").fetchSemanticsNode().boundsInRoot
+    val playBounds = composeRule.onNodeWithTag("artist_play_all").fetchSemanticsNode().boundsInRoot
+    val shuffleBounds = composeRule.onNodeWithTag("artist_shuffle").fetchSemanticsNode().boundsInRoot
+    val track1Bounds = composeRule.onNodeWithTag("track_card_1").fetchSemanticsNode().boundsInRoot
+
+    assertTrue("Hero header must sit above Play/Shuffle buttons", heroBounds.bottom <= playBounds.top + 4f)
+    assertTrue("Play/Shuffle buttons must sit above track list", playBounds.bottom <= track1Bounds.top + 4f)
+    assertEquals(playBounds.top, shuffleBounds.top, 2f)
+
+    composeRule.onNodeWithTag("artist_shuffle").performClick()
+    assertEquals(1, shuffleCalls)
+
     composeRule.onNodeWithTag("track_card_2").performClick()
     assertEquals(1, artistPlayIndex)
   }
 
   @Test
-  fun `custom and smart playlist detail screens preserve remove and playback behavior`() {
+  fun `custom and smart playlist detail screens display hero header, preserve remove, and trigger play and shuffle`() {
     val tracks = sampleTracks(2)
     var isSmart by mutableStateOf(false)
     var smartPlayCalled = false
+    var shuffleCalls = 0
     var removedTrackId = ""
 
     composeRule.setContent {
@@ -1010,7 +1024,7 @@ class Phase4DragDropAndPlaybackWiringTest {
           playbackState = PlaybackSnapshot(),
           onBack = {},
           onPlayQueue = { _, _ -> smartPlayCalled = true },
-          onShuffleAll = {},
+          onShuffleAll = { shuffleCalls++ },
           onToggleFavorite = {},
           onRemoveFromPlaylist = { removedTrackId = it },
           onOpenLyrics = {},
@@ -1025,6 +1039,12 @@ class Phase4DragDropAndPlaybackWiringTest {
     }
 
     composeRule.waitForIdle()
+    val heroBounds = composeRule.onNodeWithTag("detail_hero_header").fetchSemanticsNode().boundsInRoot
+    val playBounds = composeRule.onNodeWithTag("playlist_play_all").fetchSemanticsNode().boundsInRoot
+    val track1Bounds = composeRule.onNodeWithTag("track_card_1").fetchSemanticsNode().boundsInRoot
+    assertTrue(heroBounds.bottom <= playBounds.top + 4f)
+    assertTrue(playBounds.bottom <= track1Bounds.top + 4f)
+
     composeRule.onNodeWithTag("remove_from_playlist_1").performClick()
     assertEquals("1", removedTrackId)
 
@@ -1032,7 +1052,9 @@ class Phase4DragDropAndPlaybackWiringTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("remove_from_playlist_1").assertDoesNotExist()
     composeRule.onNodeWithTag("playlist_play_all").performClick()
+    composeRule.onNodeWithTag("playlist_shuffle_all").performClick()
     assertTrue(smartPlayCalled)
+    assertEquals(1, shuffleCalls)
   }
 
   @Test
@@ -1237,5 +1259,151 @@ class Phase4DragDropAndPlaybackWiringTest {
     val card3DuringTitleSort = composeRule.onNodeWithTag("track_card_3").fetchSemanticsNode().boundsInRoot
     assertEquals(card3Initial.top, card3DuringTitleSort.top, 0.25f)
     assertEquals(0, markCount)
+  }
+
+  @Test
+  fun `artist outer three-dot menu offers play all, shuffle, batch add to playlist, and open artist`() {
+    val tracks = sampleTracks(2)
+    var playedArtist: Pair<List<AudioTrack>, QueueSource>? = null
+    var shuffledArtist: Pair<List<AudioTrack>, QueueSource>? = null
+    var openedArtist: String? = null
+    var batchAdded: Pair<String, List<String>>? = null
+
+    composeRule.setContent {
+      SonvaTheme(language = AppLanguage.EN) {
+        MusicLibraryScreen(
+          tracks = tracks,
+          allTracksCount = tracks.size,
+          artists = listOf("Artist 1" to tracks),
+          customPlaylists = listOf(PlaylistSummary(name = "Roadtrip", isSmart = false, tracks = emptyList())),
+          favoriteIds = emptySet(),
+          favoriteTracks = emptyList(),
+          mostPlayedTracks = emptyList(),
+          recentlyPlayedTracks = emptyList(),
+          currentPlayingTrackId = null,
+          isPlaying = false,
+          query = "",
+          sortOrder = TrackSortOrder.DEFAULT,
+          hasMediaPermission = true,
+          selectedSubTab = 1,
+          onGrantPermission = {},
+          onQueryChange = {},
+          onSortOrderChange = {},
+          onPlayTrack = { _, _ -> },
+          onShuffleAll = {},
+          onToggleFavorite = {},
+          onCreatePlaylist = {},
+          onRenamePlaylist = { _, _ -> },
+          onDeletePlaylist = {},
+          onAddTrackToPlaylist = { _, _ -> },
+          onAddTracksToPlaylist = { name, ids -> batchAdded = name to ids },
+          onPlayWithSource = { list, _, source -> playedArtist = list to source },
+          onShuffleAllWithSource = { list, source -> shuffledArtist = list to source },
+          onOpenArtist = { openedArtist = it },
+          onOpenPlaylist = { _, _ -> },
+          onOpenLyrics = {},
+          onOpenEqualizer = {},
+          onOpenCutter = {},
+        )
+      }
+    }
+
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("artist_more_Artist 1").performClick()
+    composeRule.onNodeWithTag("collection_menu_play_all").performClick()
+    assertEquals(listOf("1", "2"), playedArtist?.first?.map { it.id })
+    assertEquals(QueueSource.ARTIST, playedArtist?.second)
+
+    composeRule.onNodeWithTag("artist_more_Artist 1").performClick()
+    composeRule.onNodeWithTag("collection_menu_shuffle_all").performClick()
+    assertEquals(listOf("1", "2"), shuffledArtist?.first?.map { it.id })
+    assertEquals(QueueSource.ARTIST, shuffledArtist?.second)
+
+    composeRule.onNodeWithTag("artist_more_Artist 1").performClick()
+    composeRule.onNodeWithTag("collection_menu_add_playlist").performClick()
+    composeRule.onNodeWithTag("add_to_playlist_dialog").assertIsDisplayed()
+    composeRule.onNodeWithTag("pick_playlist_Roadtrip").performClick()
+    assertEquals("Roadtrip", batchAdded?.first)
+    assertEquals(listOf("1", "2"), batchAdded?.second)
+
+    composeRule.onNodeWithTag("artist_more_Artist 1").performClick()
+    composeRule.onNodeWithTag("collection_menu_open").performClick()
+    assertEquals("Artist 1", openedArtist)
+  }
+
+  @Test
+  fun `playlist outer three-dot menus support smart quick actions and custom play shuffle rename delete`() {
+    val tracks = sampleTracks(2)
+    var playedList: Pair<List<AudioTrack>, QueueSource>? = null
+    var shuffledList: Pair<List<AudioTrack>, QueueSource>? = null
+    var batchAdded: Pair<String, List<String>>? = null
+    var openedPlaylist: Pair<String, Boolean>? = null
+    var deletedPlaylist: String? = null
+
+    composeRule.setContent {
+      SonvaTheme(language = AppLanguage.EN) {
+        MusicLibraryScreen(
+          tracks = tracks,
+          allTracksCount = tracks.size,
+          artists = emptyList(),
+          customPlaylists = listOf(PlaylistSummary(name = "Workout", isSmart = false, tracks = tracks)),
+          favoriteIds = setOf("1", "2"),
+          favoriteTracks = tracks,
+          mostPlayedTracks = emptyList(),
+          recentlyPlayedTracks = emptyList(),
+          currentPlayingTrackId = null,
+          isPlaying = false,
+          query = "",
+          sortOrder = TrackSortOrder.DEFAULT,
+          hasMediaPermission = true,
+          selectedSubTab = 2,
+          onGrantPermission = {},
+          onQueryChange = {},
+          onSortOrderChange = {},
+          onPlayTrack = { _, _ -> },
+          onShuffleAll = {},
+          onToggleFavorite = {},
+          onCreatePlaylist = {},
+          onRenamePlaylist = { _, _ -> },
+          onDeletePlaylist = { deletedPlaylist = it },
+          onAddTrackToPlaylist = { _, _ -> },
+          onAddTracksToPlaylist = { name, ids -> batchAdded = name to ids },
+          onPlayWithSource = { list, _, source -> playedList = list to source },
+          onShuffleAllWithSource = { list, source -> shuffledList = list to source },
+          onOpenArtist = {},
+          onOpenPlaylist = { name, isSmart -> openedPlaylist = name to isSmart },
+          onOpenLyrics = {},
+          onOpenEqualizer = {},
+          onOpenCutter = {},
+        )
+      }
+    }
+
+    composeRule.waitForIdle()
+    // Smart playlist (Favorites has tracks -> Play, Shuffle, Add to Playlist, View)
+    composeRule.onNodeWithTag("smart_playlist_favorites_more").performClick()
+    composeRule.onNodeWithTag("collection_menu_add_playlist").performClick()
+    composeRule.onNodeWithTag("pick_playlist_Workout").performClick()
+    assertEquals("Workout", batchAdded?.first)
+    assertEquals(listOf("1", "2"), batchAdded?.second)
+
+    composeRule.onNodeWithTag("smart_playlist_favorites_more").performClick()
+    composeRule.onNodeWithTag("collection_menu_open").performClick()
+    assertEquals("smart_favorites" to true, openedPlaylist)
+
+    // Scroll to custom playlist card and verify Play, Shuffle, Delete actions
+    composeRule.onNodeWithTag("playlists_lazy_column")
+      .performScrollToNode(hasTestTag("custom_playlist_Workout_more"))
+    composeRule.onNodeWithTag("custom_playlist_Workout_more").performClick()
+    composeRule.onNodeWithTag("collection_menu_play_all").performClick()
+    assertEquals(QueueSource.CUSTOM_PLAYLIST, playedList?.second)
+
+    composeRule.onNodeWithTag("custom_playlist_Workout_more").performClick()
+    composeRule.onNodeWithTag("collection_menu_shuffle_all").performClick()
+    assertEquals(QueueSource.CUSTOM_PLAYLIST, shuffledList?.second)
+
+    composeRule.onNodeWithTag("custom_playlist_Workout_more").performClick()
+    composeRule.onNodeWithTag("collection_menu_delete").performClick()
+    assertEquals("Workout", deletedPlaylist)
   }
 }

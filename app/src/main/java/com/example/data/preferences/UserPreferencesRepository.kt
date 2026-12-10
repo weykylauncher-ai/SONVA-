@@ -3,6 +3,7 @@ package com.example.data.preferences
 import android.content.Context
 import android.net.Uri
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -10,9 +11,14 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppLanguage
+import com.example.data.model.AudioTrack
 import com.example.data.model.BackgroundSettings
 import com.example.data.model.BassBoostMode
 import com.example.data.model.CacheStorageStats
+import com.example.data.model.CanvasFrequencyTilt
+import com.example.data.model.CanvasRefreshRateMode
+import com.example.data.model.CanvasSettings
+import com.example.data.model.CanvasSmoothingPreset
 import com.example.data.model.EqualizerState
 import com.example.data.model.LyricLine
 import com.example.data.model.NotificationSettings
@@ -21,11 +27,15 @@ import com.example.data.model.PlaybackBehaviorSettings
 import com.example.data.model.SonvaThemeMode
 import com.example.data.model.SortDirection
 import com.example.data.model.VideoIdentityRecord
+import com.example.data.model.VideoPlaybackPositionEntry
 import com.example.data.model.VideoSortField
 import com.example.data.model.VideoSortSpec
 import com.example.data.model.VideoViewMode
+import com.example.data.model.VerseTrackPreferences
 import com.example.data.model.VisualizerStyle
 import com.example.data.model.VolumeSyncState
+import com.example.playback.EchoNotificationLocalizer
+import com.example.playback.MediaEngineHolder
 import com.example.security.HiddenVaultCrypto
 import com.example.security.VaultLockoutRecord
 import kotlinx.coroutines.CancellationException
@@ -37,6 +47,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
@@ -57,6 +69,12 @@ data class StartupDecision(
   val welcomeShown: Boolean,
 )
 
+data class VideoResumeBootstrapSnapshot(
+  val rememberPlaybackPosition: Boolean,
+  val positions: Map<String, VideoPlaybackPositionEntry>,
+  val hiddenVideoIds: Set<String>,
+)
+
 class UserPreferencesRepository private constructor(
   private val appContext: Context,
   private val dataStore: DataStore<Preferences> = appContext.sonvaDataStore,
@@ -64,6 +82,8 @@ class UserPreferencesRepository private constructor(
 ) {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val backgroundWriteMutex = Mutex()
+  private val avatarWriteMutex = Mutex()
 
   init {
     if (autoMigrate) {
@@ -73,10 +93,33 @@ class UserPreferencesRepository private constructor(
     }
   }
 
+  private fun applyInPlaceMigrations(prefs: MutablePreferences) {
+    LegacyFlutterPrefsMigrator.migrateInto(appContext, prefs)
+    if (prefs[UserPrefKeys.CANVAS_VISUALIZER_STYLE] == null) {
+      prefs[UserPrefKeys.EQ_VISUALIZER_STYLE]?.let { legacyStyle ->
+        prefs[UserPrefKeys.CANVAS_VISUALIZER_STYLE] = VisualizerStyle.fromWireName(legacyStyle).wireName
+      }
+    }
+    if (prefs[UserPrefKeys.LEGACY_MEDIA_FAVS_MIGRATED] != true) {
+      if (prefs[UserPrefKeys.FAVORITE_IDS] == null) {
+        MediaPreferences.loadFavoritesIfPresent(appContext)?.let { legacyMediaFavs ->
+          prefs[UserPrefKeys.FAVORITE_IDS] = legacyMediaFavs
+        }
+      }
+      prefs[UserPrefKeys.LEGACY_MEDIA_FAVS_MIGRATED] = true
+    }
+  }
+
+  private fun resolveFavoriteIds(prefs: Preferences): Set<String> {
+    prefs[UserPrefKeys.FAVORITE_IDS]?.let { return it }
+    if (prefs[UserPrefKeys.LEGACY_MEDIA_FAVS_MIGRATED] == true) return emptySet()
+    return MediaPreferences.loadFavoritesIfPresent(appContext) ?: emptySet()
+  }
+
   suspend fun ensureMigrated() {
     try {
       dataStore.edit { prefs ->
-        LegacyFlutterPrefsMigrator.migrateInto(appContext, prefs)
+        applyInPlaceMigrations(prefs)
       }
     } catch (e: CancellationException) {
       throw e
@@ -107,7 +150,7 @@ class UserPreferencesRepository private constructor(
 
     try {
       dataStore.edit { prefs ->
-        LegacyFlutterPrefsMigrator.migrateInto(appContext, prefs)
+        applyInPlaceMigrations(prefs)
         val isWelcomeShown = prefs[UserPrefKeys.WELCOME_SHOWN] == true
         val launchedRaw = prefs[UserPrefKeys.APP_LAUNCHED_BEFORE]
         val launchedBefore = (launchedRaw == true) || (launchedRaw == null && isWelcomeShown)
@@ -158,7 +201,9 @@ class UserPreferencesRepository private constructor(
   val userNameFlow: Flow<String> = safeData.map { it[UserPrefKeys.USER_NAME].orEmpty() }
 
   val languageFlow: Flow<AppLanguage> = safeData.map {
-    AppLanguage.fromCode(it[UserPrefKeys.APP_LANGUAGE])
+    AppLanguage.fromCode(it[UserPrefKeys.APP_LANGUAGE]).also { resolved ->
+      EchoNotificationLocalizer.updateCachedLanguage(appContext, resolved)
+    }
   }
 
   val themeModeFlow: Flow<SonvaThemeMode> = safeData.map {
@@ -178,7 +223,7 @@ class UserPreferencesRepository private constructor(
   }
 
   val favoriteIdsFlow: Flow<Set<String>> = safeData.map { prefs ->
-    prefs[UserPrefKeys.FAVORITE_IDS] ?: MediaPreferences.loadFavorites(appContext)
+    resolveFavoriteIds(prefs)
   }
 
   val playCountsFlow: Flow<Map<String, Int>> = safeData.map { prefs ->
@@ -215,6 +260,10 @@ class UserPreferencesRepository private constructor(
     prefs[UserPrefKeys.LYRICS_AVAILABLE_TRACKS]?.size ?: 0
   }
 
+  val verseTrackPreferencesFlow: Flow<Map<String, VerseTrackPreferences>> = safeData.map { prefs ->
+    decodeVerseTrackPreferences(prefs[UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON])
+  }
+
   val equalizerStateFlow: Flow<EqualizerState> = safeData.map { prefs ->
     val bands = (0 until 10).map { i ->
       (prefs[doublePreferencesKey("eq_band_$i")] ?: 0.0).toFloat()
@@ -234,8 +283,33 @@ class UserPreferencesRepository private constructor(
       hasCustomPreset = prefs[UserPrefKeys.EQ_HAS_CUSTOM_PRESET] ?: false,
       bandsDb = bands,
       customBandsDb = customBands,
-      visualizerStyle = VisualizerStyle.fromWireName(prefs[UserPrefKeys.EQ_VISUALIZER_STYLE]),
+      visualizerStyle = VisualizerStyle.fromWireName(
+        prefs[UserPrefKeys.CANVAS_VISUALIZER_STYLE] ?: prefs[UserPrefKeys.EQ_VISUALIZER_STYLE],
+      ),
     )
+  }
+
+  val visualizerStyleFlow: Flow<VisualizerStyle> = safeData.map { prefs ->
+    VisualizerStyle.fromWireName(
+      prefs[UserPrefKeys.CANVAS_VISUALIZER_STYLE] ?: prefs[UserPrefKeys.EQ_VISUALIZER_STYLE],
+    )
+  }
+
+  val canvasSettingsFlow: Flow<CanvasSettings> = safeData.map { prefs ->
+    CanvasSettings(
+      smoothing = CanvasSmoothingPreset.fromWireName(prefs[UserPrefKeys.CANVAS_SMOOTHING]),
+      sensitivity = (prefs[UserPrefKeys.CANVAS_SENSITIVITY] ?: 1.0).toFloat(),
+      frequencyTilt = CanvasFrequencyTilt.fromWireName(prefs[UserPrefKeys.CANVAS_FREQUENCY_TILT]),
+      refreshRateMode = CanvasRefreshRateMode.fromWireName(prefs[UserPrefKeys.CANVAS_REFRESH_MODE]),
+    ).normalized()
+  }
+
+  val auraLearningEnabledFlow: Flow<Boolean> = safeData.map { prefs ->
+    prefs[UserPrefKeys.AURA_LEARNING_ENABLED] ?: true
+  }
+
+  val dismissedAuraSuggestionKeysFlow: Flow<Set<String>> = safeData.map { prefs ->
+    decodeJsonStringList(prefs[UserPrefKeys.AURA_DISMISSED_SUGGESTIONS]).toSet()
   }
 
   val notificationSettingsFlow: Flow<NotificationSettings> = safeData.map { prefs ->
@@ -298,6 +372,16 @@ class UserPreferencesRepository private constructor(
     decodeVolumeSyncStates(prefs[UserPrefKeys.VIDEO_VOLUME_SYNC_JSON])
   }
 
+  val videoPlaybackPositionsFlow: Flow<Map<String, VideoPlaybackPositionEntry>> = safeData.map { prefs ->
+    if (prefs[UserPrefKeys.REMEMBER_PLAYBACK_POSITION] == false) {
+      emptyMap()
+    } else {
+      val hiddenIds = buildHiddenVideoIds(decodeVideoIdentityRecords(prefs[UserPrefKeys.VIDEO_IDENTITY_RECORDS_JSON]))
+      decodeVideoPlaybackPositions(prefs[UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON])
+        .filterKeys { it.isNotBlank() && it !in hiddenIds }
+    }
+  }
+
   val hiddenVaultPinEnvelopeFlow: Flow<String?> = safeData.map { prefs ->
     prefs[UserPrefKeys.HIDDEN_VAULT_PIN_ENVELOPE]
   }
@@ -334,6 +418,8 @@ class UserPreferencesRepository private constructor(
       prefs[UserPrefKeys.APP_LANGUAGE] = language.code
       prefs[UserPrefKeys.ACCENT_COLOR_ARGB] = accentColorArgb
     }
+    EchoNotificationLocalizer.updateCachedLanguage(appContext, language)
+    EchoNotificationLocalizer.syncExistingAudioChannels(appContext, language)
   }
 
   suspend fun setUserName(name: String) {
@@ -342,6 +428,8 @@ class UserPreferencesRepository private constructor(
 
   suspend fun setLanguage(language: AppLanguage) {
     dataStore.edit { it[UserPrefKeys.APP_LANGUAGE] = language.code }
+    EchoNotificationLocalizer.updateCachedLanguage(appContext, language)
+    EchoNotificationLocalizer.syncExistingAudioChannels(appContext, language)
   }
 
   suspend fun setThemeMode(mode: SonvaThemeMode) {
@@ -359,53 +447,106 @@ class UserPreferencesRepository private constructor(
     blur: Float,
     accentColorArgb: Long,
   ) {
-    val existingPath = safeData.first()[UserPrefKeys.BACKGROUND_IMAGE_PATH]
-    var savedPath: String? = if (keepExistingImage) existingPath else null
-
-    if (pickedImageUri != null) {
+    backgroundWriteMutex.withLock {
+      val existingPath = safeData.first()[UserPrefKeys.BACKGROUND_IMAGE_PATH]
+      var savedPath: String? = if (keepExistingImage) existingPath else null
+      var newTargetFile: File? = null
       val destDir = File(appContext.filesDir, "sonva_backgrounds").apply { mkdirs() }
-      val targetFile = File(destDir, "custom_background_${System.currentTimeMillis()}.jpg")
-      runCatching {
-        appContext.contentResolver.openInputStream(pickedImageUri)?.use { input ->
-          targetFile.outputStream().use { output -> input.copyTo(output) }
-        }
-        if (targetFile.exists() && targetFile.length() > 0L) {
-          existingPath?.let { old ->
-            val oldFile = File(old)
-            if (oldFile.exists() && oldFile.parentFile == destDir) oldFile.delete()
-          }
-          savedPath = targetFile.absolutePath
-        }
-      }
-    }
 
-    dataStore.edit { prefs ->
-      if (savedPath.isNullOrBlank()) {
-        prefs.remove(UserPrefKeys.BACKGROUND_IMAGE_PATH)
-      } else {
-        prefs[UserPrefKeys.BACKGROUND_IMAGE_PATH] = savedPath!!
+      if (pickedImageUri != null) {
+        val targetFile = File(destDir, "custom_background_${System.currentTimeMillis()}.jpg")
+        val copied = runCatching {
+          appContext.contentResolver.openInputStream(pickedImageUri)?.use { input ->
+            targetFile.outputStream().use { output -> input.copyTo(output) }
+          }
+          targetFile.exists() && targetFile.length() > 0L
+        }.getOrDefault(false)
+        if (copied) {
+          savedPath = targetFile.absolutePath
+          newTargetFile = targetFile
+        } else {
+          runCatching { targetFile.delete() }
+        }
       }
-      prefs[UserPrefKeys.BACKGROUND_OPACITY] = opacity.coerceIn(0f, 0.85f).toDouble()
-      prefs[UserPrefKeys.BACKGROUND_BLUR] = blur.coerceIn(0f, 20f).toDouble()
-      prefs[UserPrefKeys.ACCENT_COLOR_ARGB] = accentColorArgb
+
+      dataStore.edit { prefs ->
+        if (savedPath.isNullOrBlank()) {
+          prefs.remove(UserPrefKeys.BACKGROUND_IMAGE_PATH)
+        } else {
+          prefs[UserPrefKeys.BACKGROUND_IMAGE_PATH] = savedPath!!
+        }
+        prefs[UserPrefKeys.BACKGROUND_OPACITY] = opacity.coerceIn(0f, 0.85f).toDouble()
+        prefs[UserPrefKeys.BACKGROUND_BLUR] = blur.coerceIn(0f, 20f).toDouble()
+        prefs[UserPrefKeys.ACCENT_COLOR_ARGB] = accentColorArgb
+      }
+
+      if ((newTargetFile != null || !keepExistingImage) && !existingPath.isNullOrBlank() && existingPath != savedPath) {
+        val oldFile = File(existingPath)
+        if (oldFile.exists() && oldFile.parentFile == destDir) {
+          runCatching { oldFile.delete() }
+        }
+      }
     }
   }
 
   suspend fun removeBackgroundImage() {
-    val existingPath = safeData.first()[UserPrefKeys.BACKGROUND_IMAGE_PATH]
-    if (!existingPath.isNullOrBlank()) {
-      runCatching { File(existingPath).delete() }
-    }
-    dataStore.edit { prefs ->
-      prefs.remove(UserPrefKeys.BACKGROUND_IMAGE_PATH)
-      prefs[UserPrefKeys.BACKGROUND_OPACITY] = 0.28
-      prefs[UserPrefKeys.BACKGROUND_BLUR] = 0.0
+    backgroundWriteMutex.withLock {
+      val existingPath = safeData.first()[UserPrefKeys.BACKGROUND_IMAGE_PATH]
+      dataStore.edit { prefs ->
+        prefs.remove(UserPrefKeys.BACKGROUND_IMAGE_PATH)
+        prefs[UserPrefKeys.BACKGROUND_OPACITY] = 0.28
+        prefs[UserPrefKeys.BACKGROUND_BLUR] = 0.0
+      }
+      if (!existingPath.isNullOrBlank()) {
+        runCatching { File(existingPath).delete() }
+      }
     }
   }
 
   suspend fun syncFavorites(ids: Set<String>) {
-    MediaPreferences.saveFavorites(appContext, ids)
-    dataStore.edit { it[UserPrefKeys.FAVORITE_IDS] = ids.toSet() }
+    val clean = ids.filter { it.isNotBlank() }.toSet()
+    dataStore.edit { prefs ->
+      applyInPlaceMigrations(prefs)
+      prefs[UserPrefKeys.FAVORITE_IDS] = clean
+      prefs[UserPrefKeys.LEGACY_MEDIA_FAVS_MIGRATED] = true
+    }
+  }
+
+  suspend fun setFavorite(trackId: String, isFavorite: Boolean): Set<String> {
+    val cleanId = trackId.trim()
+    var result: Set<String> = emptySet()
+    dataStore.edit { prefs ->
+      applyInPlaceMigrations(prefs)
+      val current = (prefs[UserPrefKeys.FAVORITE_IDS] ?: emptySet()).toMutableSet()
+      if (cleanId.isNotEmpty()) {
+        if (isFavorite) current.add(cleanId) else current.remove(cleanId)
+      }
+      val updated = current.toSet()
+      prefs[UserPrefKeys.FAVORITE_IDS] = updated
+      prefs[UserPrefKeys.LEGACY_MEDIA_FAVS_MIGRATED] = true
+      result = updated
+    }
+    return result
+  }
+
+  suspend fun toggleFavorite(trackId: String): Boolean {
+    val cleanId = trackId.trim()
+    if (cleanId.isEmpty()) return false
+    var nowFav = false
+    dataStore.edit { prefs ->
+      applyInPlaceMigrations(prefs)
+      val current = (prefs[UserPrefKeys.FAVORITE_IDS] ?: emptySet()).toMutableSet()
+      nowFav = if (current.contains(cleanId)) {
+        current.remove(cleanId)
+        false
+      } else {
+        current.add(cleanId)
+        true
+      }
+      prefs[UserPrefKeys.FAVORITE_IDS] = current.toSet()
+      prefs[UserPrefKeys.LEGACY_MEDIA_FAVS_MIGRATED] = true
+    }
+    return nowFav
   }
 
   suspend fun recordTrackPlayed(trackId: String) {
@@ -485,6 +626,67 @@ class UserPreferencesRepository private constructor(
   suspend fun getVideoVolumeSyncStatesSnapshot(): Map<String, VolumeSyncState> {
     val raw = safeData.first()[UserPrefKeys.VIDEO_VOLUME_SYNC_JSON]
     return decodeVolumeSyncStates(raw)
+  }
+
+  suspend fun getVideoResumeBootstrapSnapshot(): VideoResumeBootstrapSnapshot {
+    val prefs = safeData.first()
+    val remember = prefs[UserPrefKeys.REMEMBER_PLAYBACK_POSITION] ?: true
+    val hiddenIds = buildHiddenVideoIds(decodeVideoIdentityRecords(prefs[UserPrefKeys.VIDEO_IDENTITY_RECORDS_JSON]))
+    if (!remember) {
+      return VideoResumeBootstrapSnapshot(
+        rememberPlaybackPosition = false,
+        positions = emptyMap(),
+        hiddenVideoIds = hiddenIds,
+      )
+    }
+    val positions = decodeVideoPlaybackPositions(prefs[UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON])
+      .filterKeys { it.isNotBlank() && it !in hiddenIds }
+    return VideoResumeBootstrapSnapshot(
+      rememberPlaybackPosition = true,
+      positions = positions,
+      hiddenVideoIds = hiddenIds,
+    )
+  }
+
+  suspend fun getVideoPlaybackPositionsSnapshot(): Map<String, VideoPlaybackPositionEntry> {
+    return getVideoResumeBootstrapSnapshot().positions
+  }
+
+  suspend fun saveVideoPlaybackPositionsSnapshot(positions: Map<String, VideoPlaybackPositionEntry>) {
+    dataStore.edit { prefs ->
+      if (prefs[UserPrefKeys.REMEMBER_PLAYBACK_POSITION] == false) {
+        prefs.remove(UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON)
+        return@edit
+      }
+      val hiddenIds = buildHiddenVideoIds(decodeVideoIdentityRecords(prefs[UserPrefKeys.VIDEO_IDENTITY_RECORDS_JSON]))
+      val pruned = pruneVideoPlaybackPositions(positions, hiddenIds)
+      if (pruned.isEmpty()) {
+        prefs.remove(UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON)
+      } else {
+        prefs[UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON] = jsonCodec.encodeToString(pruned)
+      }
+    }
+  }
+
+  suspend fun clearVideoPlaybackPositions() {
+    dataStore.edit { prefs ->
+      prefs.remove(UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON)
+    }
+  }
+
+  suspend fun removeVideoPlaybackPositions(videoIds: Set<String>) {
+    if (videoIds.isEmpty()) return
+    dataStore.edit { prefs ->
+      val current = decodeVideoPlaybackPositions(prefs[UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON])
+      if (current.isEmpty()) return@edit
+      val filtered = current.filterKeys { it !in videoIds }
+      if (filtered.size == current.size) return@edit
+      if (filtered.isEmpty()) {
+        prefs.remove(UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON)
+      } else {
+        prefs[UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON] = jsonCodec.encodeToString(filtered)
+      }
+    }
   }
 
   suspend fun saveHiddenVaultPinEnvelope(envelopeJson: String) {
@@ -575,6 +777,19 @@ class UserPreferencesRepository private constructor(
     }
   }
 
+  suspend fun removeTrackFromPlaylist(name: String, trackId: String) {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty() || trackId.isBlank()) return
+    dataStore.edit { prefs ->
+      val key = stringPreferencesKey("playlist_tracks_$trimmed")
+      val current = decodeJsonStringList(prefs[key])
+      val updated = current.filterNot { it == trackId }
+      if (updated.size != current.size) {
+        prefs[key] = JSONArray(updated).toString()
+      }
+    }
+  }
+
   suspend fun getCustomLyrics(trackId: String): List<LyricLine> {
     if (trackId.isBlank()) return emptyList()
     val raw = safeData.first()[stringPreferencesKey("custom_lyrics_$trackId")] ?: return emptyList()
@@ -623,6 +838,73 @@ class UserPreferencesRepository private constructor(
     }
   }
 
+  suspend fun getVerseTrackPreferences(track: AudioTrack?): VerseTrackPreferences {
+    val trackKey = VerseTrackPreferences.resolveTrackKey(track) ?: return VerseTrackPreferences()
+    return getVerseTrackPreferencesByKey(trackKey)
+  }
+
+  suspend fun getVerseTrackPreferencesByKey(trackKey: String): VerseTrackPreferences {
+    val cleanKey = trackKey.trim()
+    if (cleanKey.isEmpty()) return VerseTrackPreferences()
+    val raw = safeData.first()[UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON]
+    return decodeVerseTrackPreferences(raw)[cleanKey] ?: VerseTrackPreferences()
+  }
+
+  suspend fun updateVerseSyncOffset(track: AudioTrack?, syncOffsetMs: Long) {
+    val trackKey = VerseTrackPreferences.resolveTrackKey(track) ?: return
+    saveVerseTrackPreferences(trackKey = trackKey, syncOffsetMs = syncOffsetMs)
+  }
+
+  suspend fun updateVerseFontScaleLevel(track: AudioTrack?, fontScaleLevel: Int) {
+    val trackKey = VerseTrackPreferences.resolveTrackKey(track) ?: return
+    saveVerseTrackPreferences(trackKey = trackKey, fontScaleLevel = fontScaleLevel)
+  }
+
+  suspend fun saveVerseTrackPreferences(
+    trackKey: String,
+    syncOffsetMs: Long? = null,
+    fontScaleLevel: Int? = null,
+  ) {
+    val cleanKey = trackKey.trim()
+    if (cleanKey.isEmpty()) return
+    if (syncOffsetMs == null && fontScaleLevel == null) return
+
+    dataStore.edit { prefs ->
+      val current = decodeVerseTrackPreferences(prefs[UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON])
+        .toMutableMap()
+      val existing = current[cleanKey]
+      val base = existing ?: VerseTrackPreferences()
+      val merged = VerseTrackPreferences(
+        syncOffsetMs = syncOffsetMs ?: base.syncOffsetMs,
+        fontScaleLevel = fontScaleLevel ?: base.fontScaleLevel,
+        updatedAtMs = base.updatedAtMs,
+      ).normalized()
+
+      if (existing != null &&
+        existing.syncOffsetMs == merged.syncOffsetMs &&
+        existing.fontScaleLevel == merged.fontScaleLevel
+      ) {
+        return@edit
+      }
+      if (existing == null && merged.isDefault) {
+        return@edit
+      }
+
+      if (merged.isDefault) {
+        current.remove(cleanKey)
+      } else {
+        current[cleanKey] = merged.copy(updatedAtMs = System.currentTimeMillis())
+      }
+
+      val pruned = pruneVerseTrackPreferences(current)
+      if (pruned.isEmpty()) {
+        prefs.remove(UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON)
+      } else {
+        prefs[UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON] = jsonCodec.encodeToString(pruned)
+      }
+    }
+  }
+
   suspend fun saveEqualizerState(state: EqualizerState) {
     dataStore.edit { prefs ->
       prefs[UserPrefKeys.EQ_ENABLED] = state.enabled
@@ -648,7 +930,41 @@ class UserPreferencesRepository private constructor(
 
   suspend fun saveVisualizerStyle(style: VisualizerStyle) {
     dataStore.edit { prefs ->
-      prefs[UserPrefKeys.EQ_VISUALIZER_STYLE] = style.wireName
+      prefs[UserPrefKeys.CANVAS_VISUALIZER_STYLE] = style.wireName
+    }
+  }
+
+  suspend fun saveCanvasSettings(settings: CanvasSettings) {
+    val clean = settings.normalized()
+    dataStore.edit { prefs ->
+      prefs[UserPrefKeys.CANVAS_SMOOTHING] = clean.smoothing.wireName
+      prefs[UserPrefKeys.CANVAS_SENSITIVITY] = clean.sensitivity.toDouble()
+      prefs[UserPrefKeys.CANVAS_FREQUENCY_TILT] = clean.frequencyTilt.wireName
+      prefs[UserPrefKeys.CANVAS_REFRESH_MODE] = clean.refreshRateMode.wireName
+    }
+  }
+
+  suspend fun setAuraLearningEnabled(enabled: Boolean) {
+    dataStore.edit { prefs ->
+      prefs[UserPrefKeys.AURA_LEARNING_ENABLED] = enabled
+    }
+  }
+
+  suspend fun dismissAuraSuggestion(suggestionKey: String) {
+    if (suggestionKey.isBlank()) return
+    dataStore.edit { prefs ->
+      val current = decodeJsonStringList(prefs[UserPrefKeys.AURA_DISMISSED_SUGGESTIONS]).toMutableList()
+      if (!current.contains(suggestionKey)) {
+        current.add(suggestionKey)
+        if (current.size > 50) current.removeAt(0)
+        prefs[UserPrefKeys.AURA_DISMISSED_SUGGESTIONS] = JSONArray(current).toString()
+      }
+    }
+  }
+
+  suspend fun clearAuraPreferences() {
+    dataStore.edit { prefs ->
+      prefs.remove(UserPrefKeys.AURA_DISMISSED_SUGGESTIONS)
     }
   }
 
@@ -662,36 +978,40 @@ class UserPreferencesRepository private constructor(
 
   suspend fun saveProfileAvatar(pickedImageUri: Uri?): Boolean {
     if (pickedImageUri == null) return false
-    val existingPath = safeData.first()[UserPrefKeys.PROFILE_AVATAR_PATH]
-    val destDir = File(appContext.filesDir, "sonva_avatars").apply { mkdirs() }
-    val targetFile = File(destDir, "avatar_${System.currentTimeMillis()}.jpg")
-    val copied = runCatching {
-      appContext.contentResolver.openInputStream(pickedImageUri)?.use { input ->
-        targetFile.outputStream().use { output -> input.copyTo(output) }
+    return avatarWriteMutex.withLock {
+      val existingPath = safeData.first()[UserPrefKeys.PROFILE_AVATAR_PATH]
+      val destDir = File(appContext.filesDir, "sonva_avatars").apply { mkdirs() }
+      val targetFile = File(destDir, "avatar_${System.currentTimeMillis()}.jpg")
+      val copied = runCatching {
+        appContext.contentResolver.openInputStream(pickedImageUri)?.use { input ->
+          targetFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        targetFile.exists() && targetFile.length() > 0L
+      }.getOrDefault(false)
+      if (!copied) {
+        runCatching { targetFile.delete() }
+        return@withLock false
       }
-      targetFile.exists() && targetFile.length() > 0L
-    }.getOrDefault(false)
-    if (!copied) {
-      runCatching { targetFile.delete() }
-      return false
+      dataStore.edit { prefs ->
+        prefs[UserPrefKeys.PROFILE_AVATAR_PATH] = targetFile.absolutePath
+      }
+      if (!existingPath.isNullOrBlank() && existingPath != targetFile.absolutePath) {
+        val oldFile = File(existingPath)
+        if (oldFile.exists() && oldFile.parentFile == destDir) runCatching { oldFile.delete() }
+      }
+      true
     }
-    existingPath?.let { old ->
-      val oldFile = File(old)
-      if (oldFile.exists() && oldFile.parentFile == destDir) runCatching { oldFile.delete() }
-    }
-    dataStore.edit { prefs ->
-      prefs[UserPrefKeys.PROFILE_AVATAR_PATH] = targetFile.absolutePath
-    }
-    return true
   }
 
   suspend fun removeProfileAvatar() {
-    val existingPath = safeData.first()[UserPrefKeys.PROFILE_AVATAR_PATH]
-    if (!existingPath.isNullOrBlank()) {
-      runCatching { File(existingPath).delete() }
-    }
-    dataStore.edit { prefs ->
-      prefs.remove(UserPrefKeys.PROFILE_AVATAR_PATH)
+    avatarWriteMutex.withLock {
+      val existingPath = safeData.first()[UserPrefKeys.PROFILE_AVATAR_PATH]
+      dataStore.edit { prefs ->
+        prefs.remove(UserPrefKeys.PROFILE_AVATAR_PATH)
+      }
+      if (!existingPath.isNullOrBlank()) {
+        runCatching { File(existingPath).delete() }
+      }
     }
   }
 
@@ -707,6 +1027,9 @@ class UserPreferencesRepository private constructor(
       prefs[UserPrefKeys.REMEMBER_PLAYBACK_POSITION] = settings.rememberPlaybackPosition
       prefs[UserPrefKeys.DEFAULT_VIDEO_RESIZE_MODE] = settings.defaultVideoResizeMode.coerceIn(0, 2)
       prefs[UserPrefKeys.VIDEO_AUTO_ROTATE_FULLSCREEN] = settings.videoAutoRotateFullscreen
+      if (!settings.rememberPlaybackPosition) {
+        prefs.remove(UserPrefKeys.VIDEO_PLAYBACK_POSITIONS_JSON)
+      }
     }
   }
 
@@ -747,7 +1070,7 @@ class UserPreferencesRepository private constructor(
 
   suspend fun exportFullAppBackupJson(): String {
     val prefs = safeData.first()
-    val favs = prefs[UserPrefKeys.FAVORITE_IDS] ?: MediaPreferences.loadFavorites(appContext)
+    val favs = resolveFavoriteIds(prefs)
     val playlistNames = decodeJsonStringList(prefs[UserPrefKeys.CUSTOM_PLAYLIST_NAMES])
 
     val root = JSONObject().apply {
@@ -881,6 +1204,7 @@ class UserPreferencesRepository private constructor(
       }
       if (root.has("favoriteIds")) {
         prefs[UserPrefKeys.FAVORITE_IDS] = parsedFavorites
+        prefs[UserPrefKeys.LEGACY_MEDIA_FAVS_MIGRATED] = true
       }
       if (root.has("customPlaylists")) {
         val mergedNames = decodeJsonStringList(prefs[UserPrefKeys.CUSTOM_PLAYLIST_NAMES]).toMutableList()
@@ -902,8 +1226,10 @@ class UserPreferencesRepository private constructor(
         prefs[UserPrefKeys.LYRICS_AVAILABLE_TRACKS] = avail
       }
     }
-    if (root.has("favoriteIds")) {
-      MediaPreferences.saveFavorites(appContext, parsedFavorites)
+    if (root.has("languageCode")) {
+      val importedLang = AppLanguage.fromCode(root.optString("languageCode"))
+      EchoNotificationLocalizer.updateCachedLanguage(appContext, importedLang)
+      EchoNotificationLocalizer.syncExistingAudioChannels(appContext, importedLang)
     }
     return true
   }
@@ -1003,12 +1329,89 @@ class UserPreferencesRepository private constructor(
     }.getOrDefault(emptyMap())
   }
 
+  private fun decodeVideoPlaybackPositions(raw: String?): Map<String, VideoPlaybackPositionEntry> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+      jsonCodec.decodeFromString<Map<String, VideoPlaybackPositionEntry>>(raw)
+    }.getOrDefault(emptyMap())
+  }
+
+  private fun buildHiddenVideoIds(records: List<VideoIdentityRecord>): Set<String> {
+    if (records.isEmpty()) return emptySet()
+    val ids = HashSet<String>()
+    records.forEach { rec ->
+      if (rec.isHidden) {
+        if (rec.recordId.isNotBlank()) ids.add(rec.recordId)
+        val mediaIdTail = rec.lastKnownUri.substringAfterLast('/', "").trim()
+        if (mediaIdTail.isNotEmpty() && mediaIdTail.all { it.isDigit() }) {
+          val vol = rec.volumeName.ifBlank { "external" }
+          ids.add("$vol:$mediaIdTail")
+        }
+      }
+    }
+    return ids
+  }
+
+  private fun pruneVideoPlaybackPositions(
+    positions: Map<String, VideoPlaybackPositionEntry>,
+    hiddenIds: Set<String>,
+  ): Map<String, VideoPlaybackPositionEntry> {
+    val valid = positions.entries
+      .asSequence()
+      .filter { (id, entry) ->
+        id.isNotBlank() && id !in hiddenIds && entry.positionMs > 0L
+      }
+      .sortedByDescending { it.value.updatedAtMs }
+      .take(MAX_VIDEO_PLAYBACK_POSITIONS)
+      .toList()
+    if (valid.isEmpty()) return emptyMap()
+    return linkedMapOf<String, VideoPlaybackPositionEntry>().apply {
+      valid.forEach { (id, entry) -> put(id, entry) }
+    }
+  }
+
+  private fun decodeVerseTrackPreferences(raw: String?): Map<String, VerseTrackPreferences> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+      jsonCodec.decodeFromString<Map<String, VerseTrackPreferences>>(raw)
+        .asSequence()
+        .mapNotNull { (key, value) ->
+          val cleanKey = key.trim()
+          val normalized = value.normalized()
+          if (cleanKey.isEmpty() || normalized.isDefault) null else cleanKey to normalized
+        }
+        .toMap(linkedMapOf())
+    }.getOrDefault(emptyMap())
+  }
+
+  private fun pruneVerseTrackPreferences(
+    entries: Map<String, VerseTrackPreferences>,
+  ): Map<String, VerseTrackPreferences> {
+    val valid = entries.entries
+      .asSequence()
+      .mapNotNull { (key, value) ->
+        val cleanKey = key.trim()
+        val normalized = value.normalized()
+        if (cleanKey.isEmpty() || normalized.isDefault) null else cleanKey to normalized
+      }
+      .sortedByDescending { it.second.updatedAtMs }
+      .take(MAX_VERSE_TRACK_PREFERENCES)
+      .toList()
+    if (valid.isEmpty()) return emptyMap()
+    return linkedMapOf<String, VerseTrackPreferences>().apply {
+      valid.forEach { (key, value) -> put(key, value) }
+    }
+  }
+
   private val jsonCodec = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true
   }
 
   companion object {
+    const val MAX_VIDEO_PLAYBACK_POSITIONS = 250
+    const val MAX_VERSE_TRACK_PREFERENCES = 500
+
     @Volatile
     private var INSTANCE: UserPreferencesRepository? = null
 
@@ -1029,8 +1432,16 @@ class UserPreferencesRepository private constructor(
     )
 
     internal fun setInstanceForTesting(instance: UserPreferencesRepository?) {
-      synchronized(this) {
+      val previous = synchronized(this) {
+        val prev = INSTANCE
         INSTANCE = instance
+        if (instance == null) {
+          EchoNotificationLocalizer.resetForTesting()
+        }
+        prev
+      }
+      if (previous != null && previous !== instance) {
+        MediaEngineHolder.cancelPreferencesObserversForTesting(previous)
       }
     }
   }

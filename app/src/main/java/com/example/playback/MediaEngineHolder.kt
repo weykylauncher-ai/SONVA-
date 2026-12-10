@@ -43,6 +43,10 @@ import com.example.playback.device.OutputDevice
 import com.example.playback.device.SonvaAutoApply
 import com.example.playback.device.SonvaDeviceWatcher
 import com.example.playback.device.SonvaHeadphoneCatalog
+import com.example.playback.events.PauseOrigin
+import com.example.playback.events.SonvaDomainEvent
+import com.example.playback.events.SonvaEventBus
+import com.example.playback.events.TransitionReason
 import com.example.playback.pegel.ReverbRoom
 import com.example.playback.pegel.SoundState
 import com.example.playback.pegel.Tuning
@@ -55,7 +59,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -127,15 +134,26 @@ object MediaEngineHolder {
   @Volatile private var hasDirectDspPipeline = false
   @Volatile private var usePegelOnlyMode = false
   @Volatile private var visualizerRequested = false
-  private var queueEntries: List<QueueEntry> = emptyList()
+  @Volatile private var queueEntries: List<QueueEntry> = emptyList()
   @Volatile var currentQueueSource: QueueSource = QueueSource.UNKNOWN
     private set
   val currentQueueEntries: List<QueueEntry>
     get() = queueEntries
-  private var sessionGeneration: Long = 0L
+  private val sessionGeneration = AtomicLong(0L)
+  private val repeatMutationSeq = AtomicLong(0L)
+  private val shuffleMutationSeq = AtomicLong(0L)
+  private val favoriteLock = Any()
+  private val favoritePersistMutex = Mutex()
   private var favoriteIds: MutableSet<String> = mutableSetOf()
-  private var repeatMode: Int = 0
-  private var shuffleMode: Boolean = false
+  private var pendingFavoritePersistCount: Int = 0
+  private var favoritesObserverJob: Job? = null
+  private var observedFavoritesRepo: UserPreferencesRepository? = null
+  private val sessionRestoreLock = Any()
+  private var restoreSessionJob: Job? = null
+  private var restoreSessionGen: Long = -1L
+  private var playerConfigJob: Job? = null
+  @Volatile private var repeatMode: Int = 0
+  @Volatile private var shuffleMode: Boolean = false
   private var playbackSpeed: Float = 1.0f
   private var sleepTimerDeadlineMs: Long = 0L
   private var sleepTimerEndOfTrack: Boolean = false
@@ -145,6 +163,14 @@ object MediaEngineHolder {
   private var preservedQueuePositionMs: Long = 0L
   @Volatile private var pauseOnHeadsetDisconnect: Boolean = true
   @Volatile private var rememberPlaybackPosition: Boolean = true
+
+  @Volatile private var activeListenTrack: AudioTrack? = null
+  @Volatile private var activeListenStartWallMs: Long = 0L
+  @Volatile private var activeListenAccumulatedMs: Long = 0L
+  @Volatile private var pendingTransitionReason: TransitionReason? = null
+  @Volatile private var pendingPauseOrigin: PauseOrigin = PauseOrigin.USER
+  @Volatile private var lastObservedDeviceKey: String? = null
+  @Volatile private var lastEmittedProfileId: Long? = null
 
   private var onNotificationUpdate: (() -> Unit)? = null
 
@@ -167,13 +193,171 @@ object MediaEngineHolder {
       val remaining = deadline - android.os.SystemClock.elapsedRealtime()
       if (remaining <= 0L) {
         sleepTimerDeadlineMs = 0L
-        pause()
+        pause(isForcedExternal = true)
         emitPlaybackState()
       } else {
         emitPlaybackState()
         mainHandler.postDelayed(this, 1000L)
       }
     }
+  }
+
+  fun prepareForAppLaunch(context: Context) {
+    val ctx = context.applicationContext
+    appContext = ctx
+    observeFavoritesIfNeeded(ctx)
+    restoreLastSession(ctx)
+  }
+
+  internal fun cancelPreferencesObserversForTesting(repo: UserPreferencesRepository? = null) {
+    synchronized(favoriteLock) {
+      if (repo == null || observedFavoritesRepo === repo) {
+        favoritesObserverJob?.cancel()
+        favoritesObserverJob = null
+        observedFavoritesRepo = null
+        pendingFavoritePersistCount = 0
+      }
+    }
+    synchronized(sessionRestoreLock) {
+      restoreSessionJob?.cancel()
+      restoreSessionJob = null
+      restoreSessionGen = -1L
+      playerConfigJob?.cancel()
+      playerConfigJob = null
+    }
+  }
+
+  private fun postPlaybackRefresh() {
+    val active = player
+    if (active != null) {
+      runOnPlayerLooper(active) {
+        emitPlaybackState()
+        onNotificationUpdate?.invoke()
+      }
+    } else {
+      mainHandler.post {
+        emitPlaybackState()
+        onNotificationUpdate?.invoke()
+      }
+    }
+  }
+
+  private fun observeFavoritesIfNeeded(ctx: Context) {
+    val repo = UserPreferencesRepository.getInstance(ctx)
+    synchronized(favoriteLock) {
+      if (observedFavoritesRepo === repo && favoritesObserverJob?.isActive == true) {
+        return
+      }
+      favoritesObserverJob?.cancel()
+      observedFavoritesRepo = repo
+      favoritesObserverJob = scope.launch {
+        repo.favoriteIdsFlow.collect { dsFavs ->
+          var changed = false
+          synchronized(favoriteLock) {
+            if (observedFavoritesRepo !== repo) return@collect
+            if (pendingFavoritePersistCount == 0 && favoriteIds != dsFavs) {
+              favoriteIds = dsFavs.toMutableSet()
+              changed = true
+            }
+          }
+          if (changed) {
+            postPlaybackRefresh()
+          }
+        }
+      }
+    }
+  }
+
+  internal fun resetForTesting() {
+    mainHandler.removeCallbacks(playbackTicker)
+    mainHandler.removeCallbacks(sleepTicker)
+    cancelPreferencesObserversForTesting()
+    detachFromService(player)
+    EchoNotificationLocalizer.resetForTesting(appContext)
+    queueEntries = emptyList()
+    currentQueueSource = QueueSource.UNKNOWN
+    preservedQueueIndex = 0
+    preservedQueuePositionMs = 0L
+    synchronized(favoriteLock) {
+      favoriteIds.clear()
+      pendingFavoritePersistCount = 0
+    }
+    repeatMode = 0
+    shuffleMode = false
+    repeatMutationSeq.set(0L)
+    shuffleMutationSeq.set(0L)
+    playbackSpeed = 1.0f
+    sleepTimerDeadlineMs = 0L
+    sleepTimerEndOfTrack = false
+    resetListeningTracker()
+    lastObservedDeviceKey = null
+    lastEmittedProfileId = null
+    sessionGeneration.incrementAndGet()
+    emitPlaybackState()
+  }
+
+  private fun resetListeningTracker() {
+    activeListenTrack = null
+    activeListenStartWallMs = 0L
+    activeListenAccumulatedMs = 0L
+    pendingTransitionReason = null
+    pendingPauseOrigin = PauseOrigin.USER
+  }
+
+  private fun beginTrackSessionIfNeeded(track: AudioTrack?) {
+    if (track == null) return
+    val now = System.currentTimeMillis()
+    if (activeListenTrack?.id != track.id) {
+      activeListenTrack = track
+      activeListenAccumulatedMs = 0L
+      activeListenStartWallMs = now
+      SonvaEventBus.emit(
+        SonvaDomainEvent.TrackStarted(
+          trackId = track.id,
+          artist = track.artist,
+          title = track.title,
+          durationMs = track.durationMs,
+          source = currentQueueSource,
+          timestampMs = now,
+        )
+      )
+    } else if (activeListenStartWallMs == 0L) {
+      activeListenStartWallMs = now
+    }
+  }
+
+  private fun flushActiveTrackSession(reason: TransitionReason, pauseOrigin: PauseOrigin = PauseOrigin.USER) {
+    val track = activeListenTrack ?: return
+    val now = System.currentTimeMillis()
+    val runningSlice = if (activeListenStartWallMs > 0L) {
+      (now - activeListenStartWallMs).coerceAtLeast(0L)
+    } else 0L
+    val totalListened = (activeListenAccumulatedMs + runningSlice).coerceAtLeast(0L)
+    val durationMs = track.durationMs.coerceAtLeast(0L)
+    val ratio = when {
+      reason == TransitionReason.COMPLETED -> 1f
+      durationMs > 0L -> (totalListened.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+      else -> 0f
+    }
+    if (totalListened > 0L || reason == TransitionReason.COMPLETED || reason == TransitionReason.MANUAL_SKIP) {
+      SonvaEventBus.emit(
+        SonvaDomainEvent.TrackEndedOrTransitioned(
+          trackId = track.id,
+          artist = track.artist,
+          title = track.title,
+          listenedMs = totalListened,
+          durationMs = durationMs,
+          completionRatio = ratio,
+          reason = reason,
+          pauseOrigin = pauseOrigin,
+          timestampMs = now,
+        )
+      )
+    }
+    activeListenTrack = null
+    activeListenStartWallMs = 0L
+    activeListenAccumulatedMs = 0L
+    pendingPauseOrigin = PauseOrigin.USER
   }
 
   fun ensureServiceStarted(context: Context) {
@@ -361,25 +545,37 @@ object MediaEngineHolder {
       dspAudioProcessor.updateState(currentEqState)
     }
 
-    favoriteIds = MediaPreferences.loadFavorites(ctx)
-    repeatMode = MediaPreferences.loadRepeatMode(ctx)
-    shuffleMode = MediaPreferences.loadShuffleMode(ctx)
+    if (repeatMutationSeq.get() == 0L) {
+      repeatMode = MediaPreferences.loadRepeatMode(ctx)
+    }
+    if (shuffleMutationSeq.get() == 0L) {
+      shuffleMode = MediaPreferences.loadShuffleMode(ctx)
+    }
     applyModesToPlayer(exoPlayer)
+    observeFavoritesIfNeeded(ctx)
 
-    scope.launch {
-      val repo = UserPreferencesRepository.getInstance(ctx)
-      repo.ensureMigrated()
-      val eq = repo.equalizerStateFlow.first()
-      val behavior = runCatching { repo.playbackBehaviorFlow.first() }
-        .getOrDefault(PlaybackBehaviorSettings())
-      applyPlaybackBehavior(behavior)
-      val dsFavs = repo.favoriteIdsFlow.first()
-      if (dsFavs.isNotEmpty()) {
-        favoriteIds = dsFavs.toMutableSet()
-        MediaPreferences.saveFavorites(ctx, favoriteIds)
-      } else if (favoriteIds.isNotEmpty()) {
-        repo.syncFavorites(favoriteIds)
-      }
+    synchronized(sessionRestoreLock) {
+      playerConfigJob?.cancel()
+      playerConfigJob = scope.launch {
+        val repo = UserPreferencesRepository.getInstance(ctx)
+        repo.ensureMigrated()
+        val eq = repo.equalizerStateFlow.first()
+        val behavior = runCatching { repo.playbackBehaviorFlow.first() }
+          .getOrDefault(PlaybackBehaviorSettings())
+        applyPlaybackBehavior(behavior)
+        val dsFavs = runCatching { repo.favoriteIdsFlow.first() }.getOrNull()
+        if (dsFavs != null) {
+          var changed = false
+          synchronized(favoriteLock) {
+            if (pendingFavoritePersistCount == 0 && favoriteIds != dsFavs) {
+              favoriteIds = dsFavs.toMutableSet()
+              changed = true
+            }
+          }
+          if (changed) {
+            postPlaybackRefresh()
+          }
+        }
 
       if (usePegelOnlyMode) {
         val pegelRepo = pegelRepository ?: SonvaPegelRepository(
@@ -438,6 +634,16 @@ object MediaEngineHolder {
         deviceWatcherJob = scope.launch {
           watcher.activeDevice.collect { device ->
             _activeOutputDevice.value = device
+            if (device != null && device.key != lastObservedDeviceKey) {
+              lastObservedDeviceKey = device.key
+              SonvaEventBus.emit(
+                SonvaDomainEvent.OutputDeviceChanged(
+                  deviceKey = device.key,
+                  deviceType = device.kind.name,
+                  label = device.label,
+                )
+              )
+            }
             val nextAutoState = applyEngine.onActiveDeviceChanged(device)
             _autoApplyState.value = nextAutoState
           }
@@ -451,6 +657,7 @@ object MediaEngineHolder {
           attachAudioEffects(exoPlayer.audioSessionId)
           emitPlaybackState()
         }
+      }
       }
     }
 
@@ -473,6 +680,8 @@ object MediaEngineHolder {
           VideoPlaybackEngine.pauseIfPlaying()
           mainHandler.post(playbackTicker)
           val current = currentTrackOrNull()
+          pendingPauseOrigin = PauseOrigin.USER
+          beginTrackSessionIfNeeded(current)
           if (current != null && current.id != lastRecordedPlayTrackId) {
             lastRecordedPlayTrackId = current.id
             scope.launch {
@@ -482,6 +691,12 @@ object MediaEngineHolder {
         } else {
           persistPlaybackProgress()
           visualizerEngine.resetToZero()
+          if (exoPlayer.playbackState != Player.STATE_ENDED && activeListenTrack != null) {
+            flushActiveTrackSession(
+              reason = TransitionReason.PAUSED,
+              pauseOrigin = pendingPauseOrigin,
+            )
+          }
         }
         syncVisualizerPipeline()
         emitPlaybackState()
@@ -490,15 +705,28 @@ object MediaEngineHolder {
 
       override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         persistPlaybackProgress()
+        val outgoing = activeListenTrack
+        val nextTrack = currentTrackOrNull()
+        if (outgoing != null && outgoing.id != nextTrack?.id) {
+          val resolvedReason = when (reason) {
+            Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> TransitionReason.COMPLETED
+            else -> pendingTransitionReason ?: TransitionReason.MANUAL_SWITCH
+          }
+          flushActiveTrackSession(resolvedReason, PauseOrigin.USER)
+          pendingTransitionReason = null
+        }
         if (sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
           sleepTimerEndOfTrack = false
+          pendingPauseOrigin = PauseOrigin.FORCED_EXTERNAL
           exoPlayer.pause()
         }
-        val current = currentTrackOrNull()
-        if (current != null && exoPlayer.isPlaying && current.id != lastRecordedPlayTrackId) {
-          lastRecordedPlayTrackId = current.id
-          scope.launch {
-            UserPreferencesRepository.getInstance(ctx).recordTrackPlayed(current.id)
+        if (nextTrack != null && exoPlayer.isPlaying) {
+          beginTrackSessionIfNeeded(nextTrack)
+          if (nextTrack.id != lastRecordedPlayTrackId) {
+            lastRecordedPlayTrackId = nextTrack.id
+            scope.launch {
+              UserPreferencesRepository.getInstance(ctx).recordTrackPlayed(nextTrack.id)
+            }
           }
         }
         emitPlaybackState()
@@ -508,6 +736,7 @@ object MediaEngineHolder {
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED) {
           sleepTimerEndOfTrack = false
+          flushActiveTrackSession(TransitionReason.COMPLETED, PauseOrigin.USER)
         }
         if (usePegelOnlyMode) {
           when (playbackState) {
@@ -691,6 +920,15 @@ object MediaEngineHolder {
     val clean = state.normalized()
     currentSoundState = clean
     currentActiveProfileId = activeProfileId
+    if (activeProfileId != null && activeProfileId != lastEmittedProfileId) {
+      lastEmittedProfileId = activeProfileId
+      SonvaEventBus.emit(
+        SonvaDomainEvent.AudioProfileApplied(
+          profileId = activeProfileId,
+          outputDeviceKey = _activeOutputDevice.value?.key,
+        )
+      )
+    }
     if (usePegelOnlyMode) {
       player?.volume = SonvaMasterVolumeControl.playerVolumeForPercent(currentPegelSettings.masterVolumePercent)
       syncReverbProcessor()
@@ -772,6 +1010,15 @@ object MediaEngineHolder {
     currentPegelSettings = cleanSettings
     currentSoundState = cleanSound
     currentActiveProfileId = snapshot.activeProfileId
+    if (snapshot.activeProfileId != null && snapshot.activeProfileId != lastEmittedProfileId) {
+      lastEmittedProfileId = snapshot.activeProfileId
+      SonvaEventBus.emit(
+        SonvaDomainEvent.AudioProfileApplied(
+          profileId = snapshot.activeProfileId,
+          outputDeviceKey = _activeOutputDevice.value?.key,
+        )
+      )
+    }
 
     masterVolumeProcessor.setMasterVolumePercent(cleanSettings.masterVolumePercent)
     _masterVolumePercent.value = cleanSettings.masterVolumePercent
@@ -1124,20 +1371,30 @@ object MediaEngineHolder {
     }
   }
 
+  @OptIn(UnstableApi::class)
   private fun buildMediaItem(
     entry: QueueEntry,
     overrideUri: Uri? = null,
   ): MediaItem {
     val track = entry.track
     val uri = overrideUri ?: buildTrackUri(track)
+    val artworkUri = SonvaMediaBitmapLoader.trackArtworkUri(
+      context = appContext,
+      trackId = track.id,
+      albumArtUri = track.albumArtUri,
+    )
     return MediaItem.Builder()
       .setMediaId(entry.entryId)
       .setUri(uri)
       .setMediaMetadata(
         MediaMetadata.Builder()
           .setTitle(track.displayTitle)
+          .setDisplayTitle(track.displayTitle)
           .setArtist(track.displayArtist)
-          .setAlbumTitle(track.album)
+          .setSubtitle(track.displayArtist)
+          .setAlbumTitle(track.album.takeIf { it.isNotBlank() })
+          .setArtworkUri(artworkUri)
+          .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
           .build()
       )
       .build()
@@ -1166,9 +1423,17 @@ object MediaEngineHolder {
     autoPlay: Boolean = true,
   ) {
     if (appContext == null) return
-    val gen = ++sessionGeneration
+    val gen = sessionGeneration.incrementAndGet()
+    synchronized(sessionRestoreLock) {
+      restoreSessionJob?.cancel()
+      restoreSessionJob = null
+    }
     withEnsuredPlayer { p, ctx ->
-      if (player !== p || sessionGeneration != gen) return@withEnsuredPlayer
+      if (player !== p || sessionGeneration.get() != gen) return@withEnsuredPlayer
+      if (activeListenTrack != null) {
+        flushActiveTrackSession(TransitionReason.MANUAL_SWITCH, PauseOrigin.USER)
+      }
+      pendingTransitionReason = null
       fallbackAttemptedEntryIds.clear()
       val entries = tracks.map { QueueEntry.fromTrack(it, origin = QueueEntryOrigin.SOURCE_TRACK) }
       queueEntries = entries
@@ -1178,10 +1443,15 @@ object MediaEngineHolder {
 
       p.setMediaItems(entries.map { buildMediaItem(it) }, safeIndex, safePos)
       p.prepare()
-      VideoPlaybackEngine.pauseIfPlaying()
+      if (autoPlay) {
+        VideoPlaybackEngine.pauseIfPlaying()
+      }
       p.playWhenReady = autoPlay
 
       MediaPreferences.saveQueueSession(ctx, queueEntries, currentQueueSource, safeIndex, safePos)
+      if (autoPlay && entries.isNotEmpty()) {
+        ensureServiceStarted(ctx)
+      }
       emitPlaybackState()
       onNotificationUpdate?.invoke()
     }
@@ -1190,13 +1460,25 @@ object MediaEngineHolder {
   fun playAllFromLibrary(tracks: List<AudioTrack>, source: QueueSource) {
     if (tracks.isEmpty()) return
     if (appContext == null) return
-    val gen = ++sessionGeneration
+    val gen = sessionGeneration.incrementAndGet()
+    repeatMutationSeq.incrementAndGet()
+    shuffleMutationSeq.incrementAndGet()
+    synchronized(sessionRestoreLock) {
+      restoreSessionJob?.cancel()
+      restoreSessionJob = null
+    }
     withEnsuredPlayer { p, ctx ->
-      if (player !== p || sessionGeneration != gen) return@withEnsuredPlayer
+      if (player !== p || sessionGeneration.get() != gen) return@withEnsuredPlayer
+      if (activeListenTrack != null) {
+        flushActiveTrackSession(TransitionReason.MANUAL_SWITCH, PauseOrigin.USER)
+      }
+      pendingTransitionReason = null
       fallbackAttemptedEntryIds.clear()
       val plan = QueueReorderResolver.resolvePlayAllPlan(source = source, currentRepeatMode = repeatMode)
       shuffleMode = plan.modes.shuffleMode
       repeatMode = plan.modes.repeatMode
+      repeatMutationSeq.incrementAndGet()
+      shuffleMutationSeq.incrementAndGet()
       MediaPreferences.saveShuffleMode(ctx, shuffleMode)
       MediaPreferences.saveRepeatMode(ctx, repeatMode)
       applyModesToPlayer(p)
@@ -1211,81 +1493,158 @@ object MediaEngineHolder {
       p.playWhenReady = true
 
       MediaPreferences.saveQueueSession(ctx, queueEntries, plan.source, plan.modes.startIndex, 0L)
+      ensureServiceStarted(ctx)
       emitPlaybackState()
       onNotificationUpdate?.invoke()
     }
   }
 
   fun restoreLastSession(context: Context) {
-    val p = player ?: return
-    if (p.mediaItemCount > 0 || queueEntries.isNotEmpty()) return
-    val restoreGen = sessionGeneration
-    scope.launch {
-      val outcome = MediaPreferences.loadQueueEntriesReady(context)
-      if (outcome !is MediaPreferences.QueueLoadOutcome.Ready) return@launch
-      val entries = outcome.entries
-      if (entries.isEmpty()) return@launch
-      val repo = UserPreferencesRepository.getInstance(context)
-      val behavior = runCatching { repo.playbackBehaviorFlow.first() }
-        .getOrDefault(PlaybackBehaviorSettings())
-      applyPlaybackBehavior(behavior)
-      val savedSource = MediaPreferences.loadQueueSource(context)
-      val savedIndex = MediaPreferences.loadIndex(context).coerceIn(0, entries.lastIndex)
-      val savedPos = if (behavior.rememberPlaybackPosition) {
-        MediaPreferences.loadPosition(context).coerceAtLeast(0L)
-      } else {
-        0L
-      }
+    val ctx = context.applicationContext
+    appContext = ctx
+    observeFavoritesIfNeeded(ctx)
+    if (queueEntries.isNotEmpty() || (player?.mediaItemCount ?: 0) > 0) return
 
-      val libraryOrder = if (savedSource == QueueSource.ALL_SONGS) {
-        runCatching {
-          val repo = UserPreferencesRepository.getInstance(context)
-          repo.ensureMigrated()
-          repo.allTracksCustomOrderFlow.first()
-        }.getOrDefault(emptyList())
-      } else {
-        emptyList()
+    val restoreGen: Long
+    val restoreRepeatSeq: Long
+    val restoreShuffleSeq: Long
+    synchronized(sessionRestoreLock) {
+      if (queueEntries.isNotEmpty() || (player?.mediaItemCount ?: 0) > 0) return
+      restoreGen = sessionGeneration.get()
+      if (restoreSessionJob?.isActive == true && restoreSessionGen == restoreGen) {
+        return
       }
-
-      val (finalEntries, finalIndex) = if (savedSource == QueueSource.ALL_SONGS && libraryOrder.isNotEmpty()) {
-        val currentEntryId = entries[savedIndex].entryId
-        when (
-          val reconciled = QueueReorderResolver.reconcileRestoredQueueWithLibraryOrder(
-            entries = entries,
-            source = savedSource,
-            currentEntryId = currentEntryId,
-            libraryOrderIds = libraryOrder,
-          )
-        ) {
-          is QueueReorderResolver.ReconcileResult.Reconciled -> {
-            MediaPreferences.saveQueueSessionCommitted(
-              context = context,
-              entries = reconciled.entries,
-              source = savedSource,
-              index = reconciled.newCurrentIndex,
-              positionMs = savedPos,
-            )
-            reconciled.entries to reconciled.newCurrentIndex
+      restoreSessionJob?.cancel()
+      restoreSessionGen = restoreGen
+      restoreRepeatSeq = repeatMutationSeq.get()
+      restoreShuffleSeq = shuffleMutationSeq.get()
+      restoreSessionJob = scope.launch {
+        val sessionSnap = MediaPreferences.loadPlaybackSessionReady(ctx)
+        val repo = UserPreferencesRepository.getInstance(ctx)
+        repo.ensureMigrated()
+        val behavior = runCatching { repo.playbackBehaviorFlow.first() }
+          .getOrDefault(PlaybackBehaviorSettings())
+        applyPlaybackBehavior(behavior)
+        val loadedFavorites = runCatching { repo.favoriteIdsFlow.first() }.getOrNull()
+        val outcome = sessionSnap.queueOutcome
+        if (outcome !is MediaPreferences.QueueLoadOutcome.Ready || outcome.entries.isEmpty()) {
+          val emptyRestore = Runnable {
+            if (sessionGeneration.get() != restoreGen || queueEntries.isNotEmpty()) return@Runnable
+            if (loadedFavorites != null) {
+              synchronized(favoriteLock) {
+                if (pendingFavoritePersistCount == 0) {
+                  favoriteIds = loadedFavorites.toMutableSet()
+                }
+              }
+            }
+            var modesChanged = false
+            if (repeatMutationSeq.get() == restoreRepeatSeq) {
+              repeatMode = sessionSnap.repeatMode
+              modesChanged = true
+            }
+            if (shuffleMutationSeq.get() == restoreShuffleSeq) {
+              shuffleMode = sessionSnap.shuffleMode
+              modesChanged = true
+            }
+            if (modesChanged) {
+              player?.let(::applyModesToPlayer)
+            }
+            emitPlaybackState()
+            onNotificationUpdate?.invoke()
           }
-          QueueReorderResolver.ReconcileResult.Unchanged -> entries to savedIndex
+          val activePlayer = player
+          if (activePlayer != null) {
+            runOnPlayerLooper(activePlayer) { emptyRestore.run() }
+          } else {
+            mainHandler.post(emptyRestore)
+          }
+          return@launch
         }
-      } else {
-        entries to savedIndex
-      }
 
-      runOnPlayerLooper(p) {
-        if (player !== p || sessionGeneration != restoreGen) return@runOnPlayerLooper
-        if (p.mediaItemCount > 0 || queueEntries.isNotEmpty()) return@runOnPlayerLooper
+        val entries = outcome.entries
+        val savedSource = sessionSnap.source
+        val savedIndex = sessionSnap.index.coerceIn(0, entries.lastIndex)
+        val savedPos = if (behavior.rememberPlaybackPosition) {
+          sessionSnap.positionMs.coerceAtLeast(0L)
+        } else {
+          0L
+        }
 
-        fallbackAttemptedEntryIds.clear()
-        queueEntries = finalEntries
-        currentQueueSource = savedSource
-        p.setMediaItems(finalEntries.map { buildMediaItem(it) }, finalIndex, savedPos)
-        p.prepare()
-        p.playWhenReady = false
+        val libraryOrder = if (savedSource == QueueSource.ALL_SONGS) {
+          runCatching { repo.allTracksCustomOrderFlow.first() }.getOrDefault(emptyList())
+        } else {
+          emptyList()
+        }
 
-        emitPlaybackState()
-        onNotificationUpdate?.invoke()
+        val (finalEntries, finalIndex) = if (savedSource == QueueSource.ALL_SONGS && libraryOrder.isNotEmpty()) {
+          val currentEntryId = entries[savedIndex].entryId
+          when (
+            val reconciled = QueueReorderResolver.reconcileRestoredQueueWithLibraryOrder(
+              entries = entries,
+              source = savedSource,
+              currentEntryId = currentEntryId,
+              libraryOrderIds = libraryOrder,
+            )
+          ) {
+            is QueueReorderResolver.ReconcileResult.Reconciled -> {
+              if (sessionGeneration.get() != restoreGen) return@launch
+              MediaPreferences.saveQueueSessionCommitted(
+                context = ctx,
+                entries = reconciled.entries,
+                source = savedSource,
+                index = reconciled.newCurrentIndex,
+                positionMs = savedPos,
+                shouldCommit = {
+                  sessionGeneration.get() == restoreGen && queueEntries.isEmpty()
+                },
+              )
+              if (sessionGeneration.get() != restoreGen || queueEntries.isNotEmpty()) return@launch
+              reconciled.entries to reconciled.newCurrentIndex
+            }
+            QueueReorderResolver.ReconcileResult.Unchanged -> entries to savedIndex
+          }
+        } else {
+          entries to savedIndex
+        }
+
+        val applyRestored = Runnable {
+          if (sessionGeneration.get() != restoreGen || queueEntries.isNotEmpty()) return@Runnable
+          if (loadedFavorites != null) {
+            synchronized(favoriteLock) {
+              if (pendingFavoritePersistCount == 0) {
+                favoriteIds = loadedFavorites.toMutableSet()
+              }
+            }
+          }
+          if (repeatMutationSeq.get() == restoreRepeatSeq) {
+            repeatMode = sessionSnap.repeatMode
+          }
+          if (shuffleMutationSeq.get() == restoreShuffleSeq) {
+            shuffleMode = sessionSnap.shuffleMode
+          }
+          fallbackAttemptedEntryIds.clear()
+          queueEntries = finalEntries
+          currentQueueSource = savedSource
+          preservedQueueIndex = finalIndex
+          preservedQueuePositionMs = savedPos
+
+          val activePlayer = player
+          if (activePlayer != null && activePlayer.mediaItemCount == 0) {
+            applyModesToPlayer(activePlayer)
+            activePlayer.setMediaItems(finalEntries.map { buildMediaItem(it) }, finalIndex, savedPos)
+            activePlayer.prepare()
+            activePlayer.playWhenReady = false
+          }
+
+          emitPlaybackState()
+          onNotificationUpdate?.invoke()
+        }
+        val activePlayer = player
+        if (activePlayer != null) {
+          runOnPlayerLooper(activePlayer) { applyRestored.run() }
+        } else {
+          mainHandler.post(applyRestored)
+        }
       }
     }
   }
@@ -1297,7 +1656,7 @@ object MediaEngineHolder {
         loadQueue(listOf(track), QueueSource.UNKNOWN, 0, 0L, autoPlay = true)
         return@withEnsuredPlayer
       }
-      sessionGeneration++
+      sessionGeneration.incrementAndGet()
       val insertIndex = (p.currentMediaItemIndex + 1).coerceIn(0, queueEntries.size)
       val injected = QueueEntry.fromTrack(track, origin = QueueEntryOrigin.PLAY_NEXT_INJECTED)
       queueEntries = queueEntries.toMutableList().also { it.add(insertIndex, injected) }
@@ -1319,11 +1678,15 @@ object MediaEngineHolder {
     if (appContext == null) return
     withEnsuredPlayer { p, ctx ->
       if (index !in queueEntries.indices) return@withEnsuredPlayer
+      pendingTransitionReason = TransitionReason.MANUAL_SWITCH
       fallbackAttemptedEntryIds.remove(queueEntries[index].entryId)
       if (p.mediaItemCount != queueEntries.size) {
+        if (activeListenTrack != null) {
+          flushActiveTrackSession(TransitionReason.MANUAL_SWITCH, PauseOrigin.USER)
+        }
         val preservedSource = currentQueueSource
         val preservedEntries = queueEntries
-        sessionGeneration++
+        sessionGeneration.incrementAndGet()
         p.setMediaItems(preservedEntries.map { buildMediaItem(it) }, index, 0L)
         p.prepare()
         VideoPlaybackEngine.pauseIfPlaying()
@@ -1338,6 +1701,7 @@ object MediaEngineHolder {
         p.play()
         MediaPreferences.saveQueueSession(ctx, queueEntries, currentQueueSource, index, 0L)
       }
+      ensureServiceStarted(ctx)
       emitPlaybackState()
       onNotificationUpdate?.invoke()
     }
@@ -1423,8 +1787,9 @@ object MediaEngineHolder {
   }
 
   fun togglePlayPause() {
-    withEnsuredPlayer { p, _ ->
+    withEnsuredPlayer { p, ctx ->
       if (p.isPlaying) {
+        pendingPauseOrigin = PauseOrigin.USER
         p.pause()
       } else {
         if (p.playbackState == Player.STATE_ENDED && p.mediaItemCount > 0) {
@@ -1432,6 +1797,9 @@ object MediaEngineHolder {
         }
         if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
           p.prepare()
+        }
+        if (p.mediaItemCount > 0 || queueEntries.isNotEmpty()) {
+          ensureServiceStarted(ctx)
         }
         VideoPlaybackEngine.pauseIfPlaying()
         p.play()
@@ -1442,12 +1810,15 @@ object MediaEngineHolder {
   }
 
   fun play() {
-    withEnsuredPlayer { p, _ ->
+    withEnsuredPlayer { p, ctx ->
       if (p.playbackState == Player.STATE_ENDED && p.mediaItemCount > 0) {
         p.seekTo(0L)
       }
       if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
         p.prepare()
+      }
+      if (p.mediaItemCount > 0 || queueEntries.isNotEmpty()) {
+        ensureServiceStarted(ctx)
       }
       VideoPlaybackEngine.pauseIfPlaying()
       p.play()
@@ -1456,18 +1827,24 @@ object MediaEngineHolder {
     }
   }
 
-  fun pause() {
+  @JvmOverloads
+  fun pause(isForcedExternal: Boolean = false) {
+    pendingPauseOrigin = if (isForcedExternal) PauseOrigin.FORCED_EXTERNAL else PauseOrigin.USER
     player?.pause()
     emitPlaybackState()
     onNotificationUpdate?.invoke()
   }
 
   fun next() {
-    withEnsuredPlayer { p, _ ->
+    withEnsuredPlayer { p, ctx ->
+      pendingTransitionReason = TransitionReason.MANUAL_SKIP
       if (p.hasNextMediaItem()) p.seekToNextMediaItem()
       else if (p.mediaItemCount > 0) p.seekTo(0, 0L)
       if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
         p.prepare()
+      }
+      if (p.mediaItemCount > 0 || queueEntries.isNotEmpty()) {
+        ensureServiceStarted(ctx)
       }
       VideoPlaybackEngine.pauseIfPlaying()
       p.play()
@@ -1477,16 +1854,22 @@ object MediaEngineHolder {
   }
 
   fun previous() {
-    withEnsuredPlayer { p, _ ->
+    withEnsuredPlayer { p, ctx ->
       if (p.currentPosition > 3000L) {
         p.seekTo(0L)
-      } else if (p.hasPreviousMediaItem()) {
-        p.seekToPreviousMediaItem()
-      } else if (p.mediaItemCount > 0) {
-        p.seekTo(p.mediaItemCount - 1, 0L)
+      } else {
+        pendingTransitionReason = TransitionReason.MANUAL_SKIP
+        if (p.hasPreviousMediaItem()) {
+          p.seekToPreviousMediaItem()
+        } else if (p.mediaItemCount > 0) {
+          p.seekTo(p.mediaItemCount - 1, 0L)
+        }
       }
       if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
         p.prepare()
+      }
+      if (p.mediaItemCount > 0 || queueEntries.isNotEmpty()) {
+        ensureServiceStarted(ctx)
       }
       VideoPlaybackEngine.pauseIfPlaying()
       p.play()
@@ -1510,6 +1893,7 @@ object MediaEngineHolder {
 
   fun setRepeatMode(mode: Int) {
     repeatMode = mode.coerceIn(0, 2)
+    repeatMutationSeq.incrementAndGet()
     player?.let(::applyModesToPlayer)
     appContext?.let { MediaPreferences.saveRepeatMode(it, repeatMode) }
     emitPlaybackState()
@@ -1523,6 +1907,7 @@ object MediaEngineHolder {
 
   fun setShuffleMode(on: Boolean) {
     shuffleMode = on
+    shuffleMutationSeq.incrementAndGet()
     player?.let(::applyModesToPlayer)
     appContext?.let { MediaPreferences.saveShuffleMode(it, shuffleMode) }
     emitPlaybackState()
@@ -1587,20 +1972,47 @@ object MediaEngineHolder {
 
   fun toggleFavoriteById(id: String): Boolean {
     if (id.isBlank()) return false
-    val nowFav = if (favoriteIds.contains(id)) {
-      favoriteIds.remove(id)
-      false
-    } else {
-      favoriteIds.add(id)
-      true
+    val nowFav: Boolean
+    synchronized(favoriteLock) {
+      nowFav = if (favoriteIds.contains(id)) {
+        favoriteIds.remove(id)
+        false
+      } else {
+        favoriteIds.add(id)
+        true
+      }
+      pendingFavoritePersistCount++
     }
-    appContext?.let { ctx ->
-      val snapshotFavs = favoriteIds.toSet()
-      MediaPreferences.saveFavorites(ctx, snapshotFavs)
+    val ctx = appContext
+    if (ctx != null) {
+      observeFavoritesIfNeeded(ctx)
       scope.launch {
-        UserPreferencesRepository.getInstance(ctx).syncFavorites(snapshotFavs)
+        var persistedFavs: Set<String>? = null
+        try {
+          val repo = UserPreferencesRepository.getInstance(ctx)
+          favoritePersistMutex.withLock {
+            persistedFavs = repo.setFavorite(id, nowFav)
+          }
+        } finally {
+          var needsRefresh = false
+          synchronized(favoriteLock) {
+            pendingFavoritePersistCount = (pendingFavoritePersistCount - 1).coerceAtLeast(0)
+            if (pendingFavoritePersistCount == 0 && persistedFavs != null && favoriteIds != persistedFavs) {
+              favoriteIds = persistedFavs!!.toMutableSet()
+              needsRefresh = true
+            }
+          }
+          if (needsRefresh) {
+            postPlaybackRefresh()
+          }
+        }
+      }
+    } else {
+      synchronized(favoriteLock) {
+        pendingFavoritePersistCount = (pendingFavoritePersistCount - 1).coerceAtLeast(0)
       }
     }
+    SonvaEventBus.emit(SonvaDomainEvent.FavoriteToggled(trackId = id, isFavorite = nowFav))
     emitPlaybackState()
     onNotificationUpdate?.invoke()
     return nowFav
@@ -1610,36 +2022,51 @@ object MediaEngineHolder {
     val ctx = appContext ?: return
     val p = player ?: return
     if (queueEntries.isEmpty() || p.mediaItemCount == 0) return
-    MediaPreferences.saveIndex(ctx, p.currentMediaItemIndex.coerceAtLeast(0))
-    MediaPreferences.savePosition(ctx, p.currentPosition.coerceAtLeast(0L))
+    MediaPreferences.savePlaybackProgress(
+      context = ctx,
+      index = p.currentMediaItemIndex.coerceAtLeast(0),
+      positionMs = p.currentPosition.coerceAtLeast(0L),
+    )
   }
 
   fun currentTrackOrNull(): AudioTrack? {
-    val idx = player?.currentMediaItemIndex ?: -1
+    val idx = player?.currentMediaItemIndex
+      ?: if (queueEntries.isNotEmpty()) preservedQueueIndex.coerceIn(0, queueEntries.lastIndex) else -1
     return if (idx in queueEntries.indices) queueEntries[idx].track else null
+  }
+
+  fun findTrackById(trackId: String): AudioTrack? {
+    if (trackId.isBlank()) return null
+    val snapshot = _playbackState.value
+    snapshot.currentTrack?.takeIf { it.id == trackId }?.let { return it }
+    snapshot.queue.firstOrNull { it.id == trackId }?.let { return it }
+    return queueEntries.firstOrNull { it.track.id == trackId }?.track
   }
 
   fun emitPlaybackState() {
     val p = player
-    val idx = p?.currentMediaItemIndex ?: -1
+    val idx = p?.currentMediaItemIndex
+      ?: if (queueEntries.isNotEmpty()) preservedQueueIndex.coerceIn(0, queueEntries.lastIndex) else -1
     val current = if (idx in queueEntries.indices) queueEntries[idx].track else null
-    val duration = (p?.duration ?: 0L).let { if (it < 0L) (current?.durationMs ?: 0L) else it }
+    val duration = (p?.duration ?: -1L).let { if (it < 0L) (current?.durationMs ?: 0L) else it }
+    val posMs = (p?.currentPosition ?: if (idx >= 0) preservedQueuePositionMs else 0L).coerceAtLeast(0L)
     val sleepRem = if (sleepTimerDeadlineMs > 0L) {
       (sleepTimerDeadlineMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     } else {
       0L
     }
+    val favSnapshot = synchronized(favoriteLock) { favoriteIds.toSet() }
     _playbackState.value = PlaybackSnapshot(
       playing = p?.isPlaying ?: false,
-      positionMs = (p?.currentPosition ?: 0L).coerceAtLeast(0L),
+      positionMs = posMs,
       durationMs = duration.coerceAtLeast(0L),
       bufferedPositionMs = (p?.bufferedPosition ?: 0L).coerceAtLeast(0L),
       currentIndex = idx,
       currentTrack = current,
       repeatMode = repeatMode,
       shuffleMode = shuffleMode,
-      isFavorite = current != null && favoriteIds.contains(current.id),
-      favoriteIds = favoriteIds.toSet(),
+      isFavorite = current != null && favSnapshot.contains(current.id),
+      favoriteIds = favSnapshot,
       queue = queueEntries.map { it.track },
       playbackSpeed = playbackSpeed,
       sleepTimerRemainingMs = sleepRem,

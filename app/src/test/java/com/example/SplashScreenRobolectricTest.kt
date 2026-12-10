@@ -1,12 +1,15 @@
 package com.example
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppLanguage
@@ -214,8 +217,18 @@ class SplashScreenRobolectricTest {
       }
     }
 
-    composeRule.mainClock.advanceTimeBy(1900L)
+    composeRule.mainClock.advanceTimeByFrame()
+    composeRule.mainClock.advanceTimeBy(1900L, ignoreFrameDuration = true)
+    composeRule.mainClock.advanceTimeByFrame()
     composeRule.waitForIdle()
+
+    val scrollColumn = composeRule.onNodeWithTag("splash_content_column")
+    val scrollNode = scrollColumn.fetchSemanticsNode()
+    val scrollAxis = scrollNode.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
+    assertTrue(
+      "Expected splash_content_column to be vertically scrollable on short/landscape screen",
+      scrollAxis != null && scrollAxis.maxValue() > 0f,
+    )
 
     val tags = listOf(
       "splash_circle_logo",
@@ -226,18 +239,47 @@ class SplashScreenRobolectricTest {
       "splash_copyright",
     )
 
-    val bounds = tags.map { tag ->
-      val node: SemanticsNodeInteraction = composeRule.onNodeWithTag(tag)
-      node.performScrollTo()
-      composeRule.waitForIdle()
-      node.assertIsDisplayed()
-      node.getUnclippedBoundsInRoot()
+    val unclippedBounds = tags.map { tag ->
+      composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
     }
 
-    for (i in 0 until bounds.size - 1) {
+    for (i in 0 until unclippedBounds.size - 1) {
       assertTrue(
-        "Element ${tags[i]} bottom (${bounds[i].bottom}) overlaps ${tags[i + 1]} top (${bounds[i + 1].top})",
-        bounds[i].bottom <= bounds[i + 1].top,
+        "Element ${tags[i]} bottom (${unclippedBounds[i].bottom}) overlaps ${tags[i + 1]} top (${unclippedBounds[i + 1].top})",
+        unclippedBounds[i].bottom <= unclippedBounds[i + 1].top,
+      )
+    }
+
+    tags.forEach { tag ->
+      val node: SemanticsNodeInteraction = composeRule.onNodeWithTag(tag)
+      var attempts = 0
+      while (attempts < 5) {
+        val viewportNode = scrollColumn.fetchSemanticsNode()
+        val viewportTop = viewportNode.positionInRoot.y
+        val viewportBottom = viewportTop + viewportNode.size.height
+        val targetNode = node.fetchSemanticsNode()
+        val targetTop = targetNode.positionInRoot.y
+        val targetBottom = targetTop + targetNode.size.height
+        val dy = when {
+          targetBottom > viewportBottom -> (targetBottom - viewportBottom) + 8f
+          targetTop < viewportTop -> (targetTop - viewportTop) - 8f
+          else -> 0f
+        }
+        if (abs(dy) < 1f) break
+        scrollColumn.performSemanticsAction(SemanticsActions.ScrollBy) { action ->
+          action(0f, dy)
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(1000L, ignoreFrameDuration = true)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        attempts++
+      }
+      node.assertIsDisplayed()
+      val displayedBounds = node.getUnclippedBoundsInRoot()
+      assertTrue(
+        "Element $tag has non-positive dimensions: $displayedBounds",
+        displayedBounds.right > displayedBounds.left && displayedBounds.bottom > displayedBounds.top,
       )
     }
   }

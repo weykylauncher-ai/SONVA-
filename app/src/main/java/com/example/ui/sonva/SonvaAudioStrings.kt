@@ -63,6 +63,22 @@ data class SonvaAudioStrings(
   val reverbTitle: String,
   val effectUnavailableShort: String,
   val helpAndAboutTitle: String,
+  val canvasTuningTitle: String,
+  val canvasSmoothingLabel: String,
+  val canvasSmoothingSnappy: String,
+  val canvasSmoothingBalanced: String,
+  val canvasSmoothingSilky: String,
+  val canvasTiltLabel: String,
+  val canvasTiltNeutral: String,
+  val canvasTiltBass: String,
+  val canvasTiltVocal: String,
+  val canvasTiltTreble: String,
+  val canvasSensitivityLabel: String,
+  val canvasRefreshLabel: String,
+  val canvasRefreshStandard: String,
+  val canvasRefreshEco: String,
+  val canvasStatsFormat: (Boolean, Long, Long, Long) -> String,
+  val canvasResetDefaults: String,
 ) {
   fun drawerLabel(item: SonvaDrawerItem): String = when (item) {
     SonvaDrawerItem.PROFILES -> drawerProfiles
@@ -125,6 +141,25 @@ val ArabicSonvaAudioStrings = SonvaAudioStrings(
   reverbTitle = "الصدى",
   effectUnavailableShort = "غير متاح",
   helpAndAboutTitle = "المساعدة وحول التطبيق",
+  canvasTuningTitle = "ضبط مرئيات Canvas",
+  canvasSmoothingLabel = "سلاسة الحركة",
+  canvasSmoothingSnappy = "سريع",
+  canvasSmoothingBalanced = "متوازن",
+  canvasSmoothingSilky = "ناعم",
+  canvasTiltLabel = "استجابة الترددات",
+  canvasTiltNeutral = "متوازن",
+  canvasTiltBass = "الجهير",
+  canvasTiltVocal = "الصوت",
+  canvasTiltTreble = "الوضوح",
+  canvasSensitivityLabel = "الحساسية",
+  canvasRefreshLabel = "معدل التحديث",
+  canvasRefreshStandard = "60 هرتز",
+  canvasRefreshEco = "توفير 30 هرتز",
+  canvasStatsFormat = { directPcm, frames, dropped, micros ->
+    val mode = if (directPcm) "PCM مباشر" else "AudioFX"
+    "$mode • $frames إطار • توفير $dropped • ${micros}µs"
+  },
+  canvasResetDefaults = "استعادة الافتراضي",
 )
 
 val EnglishSonvaAudioStrings = SonvaAudioStrings(
@@ -172,6 +207,25 @@ val EnglishSonvaAudioStrings = SonvaAudioStrings(
   reverbTitle = "REVERB",
   effectUnavailableShort = "Unavailable",
   helpAndAboutTitle = "Help & About",
+  canvasTuningTitle = "Canvas Visual Studio",
+  canvasSmoothingLabel = "Damping & Smoothing",
+  canvasSmoothingSnappy = "Snappy",
+  canvasSmoothingBalanced = "Balanced",
+  canvasSmoothingSilky = "Silky",
+  canvasTiltLabel = "Frequency Response",
+  canvasTiltNeutral = "Flat",
+  canvasTiltBass = "Bass Focus",
+  canvasTiltVocal = "Vocals",
+  canvasTiltTreble = "Airy Highs",
+  canvasSensitivityLabel = "Input Sensitivity",
+  canvasRefreshLabel = "Frame Rate",
+  canvasRefreshStandard = "60 Hz",
+  canvasRefreshEco = "Eco 30 Hz",
+  canvasStatsFormat = { directPcm, frames, dropped, micros ->
+    val mode = if (directPcm) "Direct PCM" else "AudioFX"
+    "$mode • $frames frames • $dropped throttled • ${micros}µs"
+  },
+  canvasResetDefaults = "Reset Defaults",
 )
 
 val FrenchSonvaAudioStrings = SonvaAudioStrings(
@@ -219,6 +273,25 @@ val FrenchSonvaAudioStrings = SonvaAudioStrings(
   reverbTitle = "RÉVERB",
   effectUnavailableShort = "Indisponible",
   helpAndAboutTitle = "Aide et à propos",
+  canvasTuningTitle = "Réglages Canvas",
+  canvasSmoothingLabel = "Lissage",
+  canvasSmoothingSnappy = "Vif",
+  canvasSmoothingBalanced = "Équilibré",
+  canvasSmoothingSilky = "Fluide",
+  canvasTiltLabel = "Réponse fréquentielle",
+  canvasTiltNeutral = "Neutre",
+  canvasTiltBass = "Basses",
+  canvasTiltVocal = "Voix",
+  canvasTiltTreble = "Aigus",
+  canvasSensitivityLabel = "Sensibilité",
+  canvasRefreshLabel = "Fréquence",
+  canvasRefreshStandard = "60 Hz",
+  canvasRefreshEco = "Éco 30 Hz",
+  canvasStatsFormat = { directPcm, frames, dropped, micros ->
+    val mode = if (directPcm) "PCM direct" else "AudioFX"
+    "$mode • $frames im. • $dropped filtrées • ${micros}µs"
+  },
+  canvasResetDefaults = "Réinitialiser",
 )
 
 fun sonvaAudioStringsFor(language: AppLanguage): SonvaAudioStrings = when (language) {

@@ -78,13 +78,11 @@ class StartupFlowRobolectricTest {
   @After
   fun tearDown() {
     UserPreferencesRepository.setInstanceForTesting(null)
-    runBlocking {
-      activeStoreJobs.forEach { job ->
-        kotlinx.coroutines.withTimeoutOrNull(3_000L) {
-          job.cancelAndJoin()
-        }
-      }
-      activeStoreJobs.clear()
+    Shadows.shadowOf(app.mainLooper).idle()
+    val jobs = activeStoreJobs.toList()
+    activeStoreJobs.clear()
+    jobs.forEach { job ->
+      closeStoreJob(job)
     }
     clearMediaPrefs()
     clearLegacyFlutterPrefs()
@@ -120,8 +118,28 @@ class StartupFlowRobolectricTest {
   }
 
   private fun closeDataStore(job: Job) {
-    runBlocking { job.cancelAndJoin() }
     activeStoreJobs.remove(job)
+    closeStoreJob(job)
+  }
+
+  private fun closeStoreJob(job: Job) {
+    job.cancel()
+    val drainDeadline = System.currentTimeMillis() + 500L
+    while (!job.isCompleted && System.currentTimeMillis() < drainDeadline) {
+      Shadows.shadowOf(app.mainLooper).idle()
+      Thread.sleep(5L)
+    }
+    val completed = runBlocking {
+      kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+        job.cancelAndJoin()
+        true
+      }
+    }
+    if (completed != true) {
+      val msg = "StartupFlowRobolectricTest: DataStore storeJob failed to complete within 3000ms (isActive=${job.isActive}, isCancelled=${job.isCancelled})"
+      System.err.println(msg)
+      throw AssertionError(msg)
+    }
   }
 
   private fun installRepo(

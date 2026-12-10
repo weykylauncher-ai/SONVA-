@@ -46,3 +46,7 @@ data object BackgroundEditorRoute
 
 @Serializable
 data object NotificationsSettingsRoute
+
+@Serializable
+data object AuraRoute
+

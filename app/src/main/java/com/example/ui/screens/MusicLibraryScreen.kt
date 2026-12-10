@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -93,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.data.aura.AuraSuggestion
 import com.example.data.model.AudioTrack
 import com.example.data.model.PlaylistSummary
 import com.example.data.model.QueueSource
@@ -104,10 +107,11 @@ import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.GlassCard
 import com.example.ui.components.PlaylistNameDialog
 import com.example.ui.components.SongActionsBottomSheet
-import com.example.ui.components.SonvaActionPillShape
 import com.example.ui.components.SonvaConcavePlayPauseButton
+import com.example.ui.components.SonvaPlayShuffleButtons
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.shareAudioTrack
+import com.example.ui.components.sonvaActionPillFill
 import com.example.ui.i18n.LocalSonvaStrings
 import com.example.ui.theme.LocalSonvaGlass
 import com.example.ui.viewmodel.CustomOrderCommitResult
@@ -156,6 +160,11 @@ fun MusicLibraryScreen(
   onPlayWithSource: ((List<AudioTrack>, Int, QueueSource) -> Unit)? = null,
   onPlayAllFromLibrary: ((List<AudioTrack>, QueueSource) -> Unit)? = null,
   onShuffleAllWithSource: ((List<AudioTrack>, QueueSource) -> Unit)? = null,
+  onAddTracksToPlaylist: ((String, List<String>) -> Unit)? = null,
+  auraSuggestions: List<AuraSuggestion> = emptyList(),
+  onAcceptAuraSuggestion: (AuraSuggestion) -> Unit = {},
+  onDismissAuraSuggestion: (String) -> Unit = {},
+  onOpenAuraProfile: () -> Unit = {},
 ) {
   val strings = LocalSonvaStrings.current
   val glass = LocalSonvaGlass.current
@@ -170,7 +179,7 @@ fun MusicLibraryScreen(
 
   var actionTrack by remember { mutableStateOf<AudioTrack?>(null) }
   var actionTrackIndex by remember { mutableIntStateOf(0) }
-  var addPlaylistTrack by remember { mutableStateOf<AudioTrack?>(null) }
+  var pendingPlaylistTrackIds by remember { mutableStateOf<List<String>?>(null) }
   var showCreatePlaylist by remember { mutableStateOf(false) }
   var renamingPlaylist by remember { mutableStateOf<String?>(null) }
 
@@ -178,6 +187,15 @@ fun MusicLibraryScreen(
     sortOrder = sortOrder,
     query = query,
   )
+
+  fun addBatchToPlaylist(playlistName: String, trackIds: List<String>) {
+    if (trackIds.isEmpty()) return
+    if (onAddTracksToPlaylist != null) {
+      onAddTracksToPlaylist(playlistName, trackIds)
+    } else {
+      trackIds.forEach { id -> onAddTrackToPlaylist(playlistName, id) }
+    }
+  }
 
   actionTrack?.let { selected ->
     SongActionsBottomSheet(
@@ -196,7 +214,7 @@ fun MusicLibraryScreen(
       },
       onPlayNext = { onPlayNext(selected) },
       onToggleFavorite = { onToggleFavorite(selected.id) },
-      onAddToPlaylist = { addPlaylistTrack = selected },
+      onAddToPlaylist = { pendingPlaylistTrackIds = listOf(selected.id) },
       onOpenLyrics = { onOpenLyrics(selected.id) },
       onOpenEqualizer = onOpenEqualizer,
       onOpenCutter = { onOpenCutter(selected.id) },
@@ -204,15 +222,15 @@ fun MusicLibraryScreen(
     )
   }
 
-  addPlaylistTrack?.let { selected ->
+  pendingPlaylistTrackIds?.takeIf { it.isNotEmpty() }?.let { trackIds ->
     AddToPlaylistDialog(
       playlistNames = customPlaylists.map { it.name },
       playlistCounts = customPlaylists.associate { it.name to it.tracks.size },
-      onDismiss = { addPlaylistTrack = null },
-      onSelectPlaylist = { plName -> onAddTrackToPlaylist(plName, selected.id) },
+      onDismiss = { pendingPlaylistTrackIds = null },
+      onSelectPlaylist = { plName -> addBatchToPlaylist(plName, trackIds) },
       onCreateNewPlaylist = { newName ->
         onCreatePlaylist(newName)
-        onAddTrackToPlaylist(newName, selected.id)
+        addBatchToPlaylist(newName, trackIds)
       },
     )
   }
@@ -241,11 +259,7 @@ fun MusicLibraryScreen(
     )
   }
 
-  val actionPillFill = when (glass.themeMode) {
-    SonvaThemeMode.LIGHT -> Color.White
-    SonvaThemeMode.DARK -> Color(0xFF121215)
-    SonvaThemeMode.COLORFUL -> Color(0xFF1F2238).copy(alpha = 0.86f)
-  }
+  val actionPillFill = sonvaActionPillFill(glass)
 
   Column(modifier = Modifier.fillMaxSize()) {
     // Only render internal 3-tab capsule bar when standalone (not hosted inside HomeScreen's 4-tab bar)
@@ -371,11 +385,8 @@ fun MusicLibraryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            GlassCard(
-              shape = SonvaActionPillShape,
-              fillColor = actionPillFill,
-              borderColor = glass.cardBorder,
-              onClick = {
+            SonvaPlayShuffleButtons(
+              onPlayAll = {
                 if (tracks.isNotEmpty()) {
                   if (onPlayAllFromLibrary != null) {
                     onPlayAllFromLibrary(tracks, currentLibrarySource)
@@ -384,30 +395,7 @@ fun MusicLibraryScreen(
                   }
                 }
               },
-              modifier = Modifier.weight(1f).testTag("play_all_button"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-              ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                  text = strings.playAll,
-                  style = MaterialTheme.typography.labelLarge,
-                  color = accent,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                )
-              }
-            }
-
-            GlassCard(
-              shape = RoundedCornerShape(14.dp),
-              fillColor = actionPillFill,
-              borderColor = glass.cardBorder,
-              onClick = {
+              onShuffleAll = {
                 if (tracks.isNotEmpty()) {
                   if (onShuffleAllWithSource != null) {
                     onShuffleAllWithSource(tracks, currentLibrarySource)
@@ -416,24 +404,9 @@ fun MusicLibraryScreen(
                   }
                 }
               },
-              modifier = Modifier.weight(1f).testTag("shuffle_all_button"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-              ) {
-                Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                  text = strings.shuffleAll,
-                  style = MaterialTheme.typography.labelLarge,
-                  color = accent,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                )
-              }
-            }
+              playTestTag = "play_all_button",
+              shuffleTestTag = "shuffle_all_button",
+            )
 
             Box {
               IconButton(
@@ -696,6 +669,7 @@ fun MusicLibraryScreen(
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           items(artists, key = { it.first }) { (artistName, artistTracks) ->
+            var showArtistMenu by remember { mutableStateOf(false) }
             GlassCard(
               shape = RoundedCornerShape(22.dp),
               onClick = { onOpenArtist(artistName) },
@@ -766,14 +740,43 @@ fun MusicLibraryScreen(
                     testTag = "artist_play_$artistName",
                     contentDescription = strings.playAll,
                   )
-                  IconButton(
-                    onClick = { onOpenArtist(artistName) },
-                    modifier = Modifier.size(40.dp),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.MoreVert,
-                      contentDescription = artistName,
-                      tint = glass.textSecondary,
+                  Box {
+                    IconButton(
+                      onClick = { showArtistMenu = true },
+                      modifier = Modifier
+                        .size(48.dp)
+                        .testTag("artist_more_$artistName"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = artistName,
+                        tint = glass.textSecondary,
+                      )
+                    }
+                    CollectionQuickMenu(
+                      expanded = showArtistMenu,
+                      onDismiss = { showArtistMenu = false },
+                      hasTracks = artistTracks.isNotEmpty(),
+                      onPlayAll = {
+                        if (onPlayWithSource != null) {
+                          onPlayWithSource(artistTracks, 0, QueueSource.ARTIST)
+                        } else {
+                          onPlayTrack(artistTracks, 0)
+                        }
+                      },
+                      onShuffleAll = {
+                        if (onShuffleAllWithSource != null) {
+                          onShuffleAllWithSource(artistTracks, QueueSource.ARTIST)
+                        } else {
+                          onShuffleAll(artistTracks)
+                        }
+                      },
+                      onAddToPlaylist = {
+                        pendingPlaylistTrackIds = artistTracks.map { it.id }
+                      },
+                      openLabel = strings.openArtistPage,
+                      openIcon = Icons.Rounded.Person,
+                      onOpen = { onOpenArtist(artistName) },
                     )
                   }
                 }
@@ -792,6 +795,17 @@ fun MusicLibraryScreen(
           contentPadding = PaddingValues(14.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+          if (auraSuggestions.isNotEmpty()) {
+            item(key = "aura_playlist_suggestions") {
+              AuraPlaylistSuggestionStrip(
+                suggestions = auraSuggestions,
+                onAcceptSuggestion = onAcceptAuraSuggestion,
+                onDismissSuggestion = onDismissAuraSuggestion,
+                onOpenAuraProfile = onOpenAuraProfile,
+              )
+            }
+          }
+
           item {
             GlassCard(
               shape = RoundedCornerShape(22.dp),
@@ -846,6 +860,7 @@ fun MusicLibraryScreen(
           }
 
           item {
+            var showRecentMenu by remember { mutableStateOf(false) }
             PlaylistFeatureCard(
               title = strings.recentlyPlayedPlaylist,
               subtitle = strings.smartPlaylistSubtitle,
@@ -865,10 +880,39 @@ fun MusicLibraryScreen(
                   onOpenPlaylist("smart_recently_played", true)
                 }
               },
+              onMoreClick = { showRecentMenu = true },
+              moreMenu = {
+                CollectionQuickMenu(
+                  expanded = showRecentMenu,
+                  onDismiss = { showRecentMenu = false },
+                  hasTracks = recentlyPlayedTracks.isNotEmpty(),
+                  onPlayAll = {
+                    if (onPlayWithSource != null) {
+                      onPlayWithSource(recentlyPlayedTracks, 0, QueueSource.SMART_PLAYLIST)
+                    } else {
+                      onPlayTrack(recentlyPlayedTracks, 0)
+                    }
+                  },
+                  onShuffleAll = {
+                    if (onShuffleAllWithSource != null) {
+                      onShuffleAllWithSource(recentlyPlayedTracks, QueueSource.SMART_PLAYLIST)
+                    } else {
+                      onShuffleAll(recentlyPlayedTracks)
+                    }
+                  },
+                  onAddToPlaylist = {
+                    pendingPlaylistTrackIds = recentlyPlayedTracks.map { it.id }
+                  },
+                  openLabel = strings.openPlaylistView,
+                  openIcon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                  onOpen = { onOpenPlaylist("smart_recently_played", true) },
+                )
+              },
             )
           }
 
           item {
+            var showFavMenu by remember { mutableStateOf(false) }
             PlaylistFeatureCard(
               title = strings.favoritesPlaylist,
               subtitle = strings.favPlaylistSubtitle,
@@ -888,10 +932,39 @@ fun MusicLibraryScreen(
                   onOpenPlaylist("smart_favorites", true)
                 }
               },
+              onMoreClick = { showFavMenu = true },
+              moreMenu = {
+                CollectionQuickMenu(
+                  expanded = showFavMenu,
+                  onDismiss = { showFavMenu = false },
+                  hasTracks = favoriteTracks.isNotEmpty(),
+                  onPlayAll = {
+                    if (onPlayWithSource != null) {
+                      onPlayWithSource(favoriteTracks, 0, QueueSource.SMART_PLAYLIST)
+                    } else {
+                      onPlayTrack(favoriteTracks, 0)
+                    }
+                  },
+                  onShuffleAll = {
+                    if (onShuffleAllWithSource != null) {
+                      onShuffleAllWithSource(favoriteTracks, QueueSource.SMART_PLAYLIST)
+                    } else {
+                      onShuffleAll(favoriteTracks)
+                    }
+                  },
+                  onAddToPlaylist = {
+                    pendingPlaylistTrackIds = favoriteTracks.map { it.id }
+                  },
+                  openLabel = strings.openPlaylistView,
+                  openIcon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                  onOpen = { onOpenPlaylist("smart_favorites", true) },
+                )
+              },
             )
           }
 
           item {
+            var showMostMenu by remember { mutableStateOf(false) }
             PlaylistFeatureCard(
               title = strings.mostPlayedPlaylist,
               subtitle = strings.smartPlaylistSubtitle,
@@ -910,6 +983,34 @@ fun MusicLibraryScreen(
                 } else {
                   onOpenPlaylist("smart_most_played", true)
                 }
+              },
+              onMoreClick = { showMostMenu = true },
+              moreMenu = {
+                CollectionQuickMenu(
+                  expanded = showMostMenu,
+                  onDismiss = { showMostMenu = false },
+                  hasTracks = mostPlayedTracks.isNotEmpty(),
+                  onPlayAll = {
+                    if (onPlayWithSource != null) {
+                      onPlayWithSource(mostPlayedTracks, 0, QueueSource.SMART_PLAYLIST)
+                    } else {
+                      onPlayTrack(mostPlayedTracks, 0)
+                    }
+                  },
+                  onShuffleAll = {
+                    if (onShuffleAllWithSource != null) {
+                      onShuffleAllWithSource(mostPlayedTracks, QueueSource.SMART_PLAYLIST)
+                    } else {
+                      onShuffleAll(mostPlayedTracks)
+                    }
+                  },
+                  onAddToPlaylist = {
+                    pendingPlaylistTrackIds = mostPlayedTracks.map { it.id }
+                  },
+                  openLabel = strings.openPlaylistView,
+                  openIcon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                  onOpen = { onOpenPlaylist("smart_most_played", true) },
+                )
               },
             )
           }
@@ -937,23 +1038,97 @@ fun MusicLibraryScreen(
               },
               onMoreClick = { showPlMenu = true },
               moreMenu = {
-                DropdownMenu(expanded = showPlMenu, onDismissRequest = { showPlMenu = false }) {
-                  DropdownMenuItem(
-                    leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
-                    text = { Text(strings.renamePlaylist) },
-                    onClick = { showPlMenu = false; renamingPlaylist = playlist.name },
-                  )
-                  DropdownMenuItem(
-                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                    text = { Text(strings.deletePlaylist) },
-                    onClick = { showPlMenu = false; onDeletePlaylist(playlist.name) },
-                  )
-                }
+                CollectionQuickMenu(
+                  expanded = showPlMenu,
+                  onDismiss = { showPlMenu = false },
+                  hasTracks = playlist.tracks.isNotEmpty(),
+                  onPlayAll = {
+                    if (onPlayWithSource != null) {
+                      onPlayWithSource(playlist.tracks, 0, QueueSource.CUSTOM_PLAYLIST)
+                    } else {
+                      onPlayTrack(playlist.tracks, 0)
+                    }
+                  },
+                  onShuffleAll = {
+                    if (onShuffleAllWithSource != null) {
+                      onShuffleAllWithSource(playlist.tracks, QueueSource.CUSTOM_PLAYLIST)
+                    } else {
+                      onShuffleAll(playlist.tracks)
+                    }
+                  },
+                  onRename = { renamingPlaylist = playlist.name },
+                  onDelete = { onDeletePlaylist(playlist.name) },
+                )
               },
             )
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun CollectionQuickMenu(
+  expanded: Boolean,
+  onDismiss: () -> Unit,
+  hasTracks: Boolean,
+  onPlayAll: () -> Unit,
+  onShuffleAll: () -> Unit,
+  onAddToPlaylist: (() -> Unit)? = null,
+  openLabel: String? = null,
+  openIcon: ImageVector? = null,
+  onOpen: (() -> Unit)? = null,
+  onRename: (() -> Unit)? = null,
+  onDelete: (() -> Unit)? = null,
+) {
+  val strings = LocalSonvaStrings.current
+  DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    if (hasTracks) {
+      DropdownMenuItem(
+        leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+        text = { Text(strings.playAll) },
+        onClick = { onDismiss(); onPlayAll() },
+        modifier = Modifier.testTag("collection_menu_play_all"),
+      )
+      DropdownMenuItem(
+        leadingIcon = { Icon(Icons.Rounded.Shuffle, contentDescription = null) },
+        text = { Text(strings.shuffleAll) },
+        onClick = { onDismiss(); onShuffleAll() },
+        modifier = Modifier.testTag("collection_menu_shuffle_all"),
+      )
+      if (onAddToPlaylist != null) {
+        DropdownMenuItem(
+          leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+          text = { Text(strings.addToPlaylist) },
+          onClick = { onDismiss(); onAddToPlaylist() },
+          modifier = Modifier.testTag("collection_menu_add_playlist"),
+        )
+      }
+    }
+    if (openLabel != null && openIcon != null && onOpen != null) {
+      DropdownMenuItem(
+        leadingIcon = { Icon(openIcon, contentDescription = null) },
+        text = { Text(openLabel) },
+        onClick = { onDismiss(); onOpen() },
+        modifier = Modifier.testTag("collection_menu_open"),
+      )
+    }
+    if (onRename != null) {
+      DropdownMenuItem(
+        leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
+        text = { Text(strings.renamePlaylist) },
+        onClick = { onDismiss(); onRename() },
+        modifier = Modifier.testTag("collection_menu_rename"),
+      )
+    }
+    if (onDelete != null) {
+      DropdownMenuItem(
+        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+        text = { Text(strings.deletePlaylist) },
+        onClick = { onDismiss(); onDelete() },
+        modifier = Modifier.testTag("collection_menu_delete"),
+      )
     }
   }
 }
@@ -1043,7 +1218,9 @@ private fun PlaylistFeatureCard(
         Box {
           IconButton(
             onClick = onMoreClick,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("${testTag}_more"),
           ) {
             Icon(Icons.Rounded.MoreVert, contentDescription = title, tint = glass.textSecondary)
           }

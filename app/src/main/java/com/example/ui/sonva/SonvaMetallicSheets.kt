@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,10 +51,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.TextButton
+import com.example.data.model.CanvasFrequencyTilt
+import com.example.data.model.CanvasPerformanceSnapshot
+import com.example.data.model.CanvasRefreshRateMode
+import com.example.data.model.CanvasSettings
+import com.example.data.model.CanvasSmoothingPreset
 import com.example.playback.pegel.Preset
 import com.example.playback.pegel.presetGroup
 import com.example.ui.pegel.LocalPegelStrings
 import com.example.ui.pegel.PegelMetallicStyle
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -349,4 +362,287 @@ internal fun sonvaMetallicSubPanelColorScheme(palette: SonvaAudioPalette): Color
     inverseSurface = Color(0xFF20272F),
     inverseOnSurface = Color(0xFFEDF2F7),
   )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SonvaCanvasTuningSheet(
+  settings: CanvasSettings,
+  telemetry: CanvasPerformanceSnapshot,
+  palette: SonvaAudioPalette,
+  onUpdate: ((CanvasSettings) -> CanvasSettings) -> Unit,
+  onReset: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val strings = LocalSonvaAudioStrings.current
+  val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    shape = sheetShape,
+    containerColor = Color.Transparent,
+    scrimColor = Color.Black.copy(alpha = 0.56f),
+    dragHandle = null,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(max = 620.dp)
+        .shadow(20.dp, sheetShape)
+        .clip(sheetShape)
+        .sonvaBrushedSilverSurface(palette)
+        .border(
+          BorderStroke(
+            1.5.dp,
+            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.92f), Color(0xFF535D67))),
+          ),
+          shape = sheetShape,
+        )
+        .navigationBarsPadding()
+        .testTag("sonva_canvas_tuning_sheet"),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = 12.dp, bottom = 12.dp, start = 20.dp, end = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Box(
+          modifier = Modifier
+            .width(44.dp)
+            .height(5.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Brush.verticalGradient(listOf(Color(0xFF424B54), Color(0xFF7B8692))))
+            .border(0.6.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50)),
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = strings.canvasTuningTitle,
+            color = palette.drawerText,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+          )
+          TextButton(
+            onClick = onReset,
+            modifier = Modifier.testTag("sonva_canvas_reset_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.RestartAlt,
+              contentDescription = strings.canvasResetDefaults,
+              tint = palette.drawerText,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+              text = strings.canvasResetDefaults,
+              color = palette.drawerText,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+
+      SonvaMetallicEngravedDivider()
+
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Text(
+          text = strings.canvasSmoothingLabel,
+          color = palette.drawerText,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          CanvasSmoothingPreset.entries.forEach { preset ->
+            val selected = settings.smoothing == preset
+            val label = when (preset) {
+              CanvasSmoothingPreset.SNAPPY -> strings.canvasSmoothingSnappy
+              CanvasSmoothingPreset.BALANCED -> strings.canvasSmoothingBalanced
+              CanvasSmoothingPreset.SILKY -> strings.canvasSmoothingSilky
+            }
+            CanvasChoiceChip(
+              label = label,
+              isSelected = selected,
+              palette = palette,
+              onClick = { onUpdate { it.copy(smoothing = preset) } },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("canvas_smoothing_${preset.wireName}"),
+            )
+          }
+        }
+
+        Text(
+          text = strings.canvasTiltLabel,
+          color = palette.drawerText,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          CanvasFrequencyTilt.entries.forEach { tilt ->
+            val selected = settings.frequencyTilt == tilt
+            val label = when (tilt) {
+              CanvasFrequencyTilt.NEUTRAL -> strings.canvasTiltNeutral
+              CanvasFrequencyTilt.BASS_FOCUS -> strings.canvasTiltBass
+              CanvasFrequencyTilt.VOCAL_CLEAR -> strings.canvasTiltVocal
+              CanvasFrequencyTilt.AIRY_TREBLE -> strings.canvasTiltTreble
+            }
+            CanvasChoiceChip(
+              label = label,
+              isSelected = selected,
+              palette = palette,
+              onClick = { onUpdate { it.copy(frequencyTilt = tilt) } },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("canvas_tilt_${tilt.wireName}"),
+            )
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = strings.canvasSensitivityLabel,
+            color = palette.drawerText,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            text = "${(settings.sensitivity * 100f).roundToInt()}%",
+            color = palette.drawerText,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+        Slider(
+          value = settings.sensitivity,
+          onValueChange = { value -> onUpdate { it.copy(sensitivity = value) } },
+          valueRange = 0.5f..1.8f,
+          colors = SliderDefaults.colors(
+            thumbColor = palette.accent,
+            activeTrackColor = palette.accent,
+            inactiveTrackColor = Color(0xFF5D6772).copy(alpha = 0.35f),
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("canvas_sensitivity_slider"),
+        )
+
+        Text(
+          text = strings.canvasRefreshLabel,
+          color = palette.drawerText,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          CanvasRefreshRateMode.entries.forEach { mode ->
+            val selected = settings.refreshRateMode == mode
+            val label = when (mode) {
+              CanvasRefreshRateMode.STANDARD_60HZ -> strings.canvasRefreshStandard
+              CanvasRefreshRateMode.ECO_30HZ -> strings.canvasRefreshEco
+            }
+            CanvasChoiceChip(
+              label = label,
+              isSelected = selected,
+              palette = palette,
+              onClick = { onUpdate { it.copy(refreshRateMode = mode) } },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("canvas_refresh_${mode.wireName}"),
+            )
+          }
+        }
+
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF1F2730).copy(alpha = 0.12f))
+            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("canvas_telemetry_badge"),
+        ) {
+          Text(
+            text = strings.canvasStatsFormat(
+              telemetry.usingDirectPcm,
+              telemetry.framesProcessed,
+              telemetry.framesSkippedThrottle,
+              telemetry.lastComputeMicros,
+            ),
+            color = palette.drawerText,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CanvasChoiceChip(
+  label: String,
+  isSelected: Boolean,
+  palette: SonvaAudioPalette,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val chipShape = RoundedCornerShape(10.dp)
+  Box(
+    modifier = modifier
+      .heightIn(min = 48.dp)
+      .clip(chipShape)
+      .background(
+        if (isSelected) {
+          Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.92f), palette.accentIce, palette.accent))
+        } else {
+          Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color(0xFFB5C0CA).copy(alpha = 0.65f)))
+        },
+      )
+      .border(
+        width = 1.dp,
+        color = if (isSelected) Color.White else Color(0xFF5D6772).copy(alpha = 0.5f),
+        shape = chipShape,
+      )
+      .semantics { selected = isSelected }
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(horizontal = 6.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      color = if (isSelected) Color(0xFF0E161E) else palette.drawerText,
+      fontSize = 11.sp,
+      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
 }

@@ -18,8 +18,13 @@ class MediaActionReceiver : BroadcastReceiver() {
   }
 
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action != ACTION_CLOSE && intent.action != ACTION_NOTIFY_REFRESH) {
-      MediaEngineHolder.ensureServiceStarted(context)
+    when (intent.action) {
+      ACTION_PLAY_PAUSE, ACTION_NEXT, ACTION_PREV -> {
+        MediaEngineHolder.prepareForAppLaunch(context)
+        MediaEngineHolder.ensureServiceStarted(context)
+      }
+      ACTION_CLOSE, ACTION_NOTIFY_REFRESH -> Unit
+      else -> MediaEngineHolder.prepareForAppLaunch(context)
     }
     when (intent.action) {
       ACTION_PLAY_PAUSE -> MediaEngineHolder.togglePlayPause()

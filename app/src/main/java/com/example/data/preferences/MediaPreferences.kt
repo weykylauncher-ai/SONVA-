@@ -23,9 +23,13 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
- * Persistent playback session storage (`media_prefs`).
- * Preserved with identical file name and keys so existing SONVA users keep their
- * last queue, track index, playback position, favorites, repeat, and shuffle state.
+ * Persistent playback session and transport storage (`media_prefs`).
+ *
+ * Ownership boundary (RM-10):
+ * - Authoritative owner of fast playback session/transport state:
+ *   `last_queue`, `last_queue_source`, `last_index`, `last_position_ms`, `repeat_mode`, `shuffle_mode`.
+ * - Legacy `favorites_ids` is retained strictly as a read-only one-time migration source for
+ *   [UserPreferencesRepository]; all new favorite reads and writes belong exclusively to DataStore.
  */
 object MediaPreferences {
 
@@ -41,6 +45,10 @@ object MediaPreferences {
 
   private val queueMigrationLock = Any()
   private val queueIoMutex = Mutex()
+  @Volatile
+  internal var beforeSessionCommitLockForTesting: (() -> Unit)? = null
+  @Volatile
+  internal var afterSessionCommitAttemptForTesting: ((Boolean) -> Unit)? = null
 
   sealed interface QueueLoadOutcome {
     data class Ready(
@@ -56,6 +64,15 @@ object MediaPreferences {
       val rawLength: Int,
     ) : QueueLoadOutcome
   }
+
+  data class PlaybackSessionSnapshot(
+    val queueOutcome: QueueLoadOutcome,
+    val source: QueueSource,
+    val index: Int,
+    val positionMs: Long,
+    val repeatMode: Int,
+    val shuffleMode: Boolean,
+  )
 
   internal sealed interface QueueDecodeResult {
     data object Empty : QueueDecodeResult
@@ -115,6 +132,27 @@ object MediaPreferences {
       }
     }
 
+  /**
+   * Atomically loads the complete playback session snapshot (queue, source, index, position,
+   * repeat, shuffle) under [queueIoMutex] and [queueMigrationLock] on [Dispatchers.IO].
+   */
+  suspend fun loadPlaybackSessionReady(context: Context): PlaybackSessionSnapshot =
+    withContext(Dispatchers.IO) {
+      queueIoMutex.withLock {
+        val sp = prefs(context)
+        synchronized(queueMigrationLock) {
+          PlaybackSessionSnapshot(
+            queueOutcome = loadQueueEntriesInternal(sp, forceCommit = true),
+            source = QueueSource.fromRaw(sp.getString(KEY_QUEUE_SOURCE, null)),
+            index = sp.getInt(KEY_INDEX, 0).coerceAtLeast(0),
+            positionMs = sp.getLong(KEY_POSITION, 0L).coerceAtLeast(0L),
+            repeatMode = sp.getInt(KEY_REPEAT, 0).coerceIn(0, 2),
+            shuffleMode = sp.getBoolean(KEY_SHUFFLE, false),
+          )
+        }
+      }
+    }
+
   internal fun loadQueueEntriesFromPrefs(
     sharedPreferences: SharedPreferences,
     forceCommit: Boolean,
@@ -151,12 +189,14 @@ object MediaPreferences {
   }
 
   fun saveQueueSource(context: Context, source: QueueSource) {
-    prefs(context).edit().putString(KEY_QUEUE_SOURCE, source.name).apply()
+    synchronized(queueMigrationLock) {
+      prefs(context).edit().putString(KEY_QUEUE_SOURCE, source.name).apply()
+    }
   }
 
-  fun loadQueueSource(context: Context): QueueSource {
+  fun loadQueueSource(context: Context): QueueSource = synchronized(queueMigrationLock) {
     val raw = prefs(context).getString(KEY_QUEUE_SOURCE, null)
-    return QueueSource.fromRaw(raw)
+    QueueSource.fromRaw(raw)
   }
 
   /**
@@ -178,7 +218,8 @@ object MediaPreferences {
 
   /**
    * IO-thread committed variant of [saveQueueSession]. Uses `commit()` inside [queueIoMutex]
-   * and returns `true` only when all four session keys are persisted cleanly to disk.
+   * and returns `true` only when [shouldCommit] holds under [queueMigrationLock] and all four
+   * session keys are persisted cleanly to disk.
    */
   suspend fun saveQueueSessionCommitted(
     context: Context,
@@ -186,9 +227,20 @@ object MediaPreferences {
     source: QueueSource,
     index: Int,
     positionMs: Long,
+    shouldCommit: () -> Boolean = { true },
   ): Boolean = withContext(Dispatchers.IO) {
     queueIoMutex.withLock {
-      saveQueueSessionCommittedInternal(prefs(context), entries, source, index, positionMs)
+      beforeSessionCommitLockForTesting?.invoke()
+      val committed = saveQueueSessionCommittedInternal(
+        sharedPreferences = prefs(context),
+        entries = entries,
+        source = source,
+        index = index,
+        positionMs = positionMs,
+        shouldCommit = shouldCommit,
+      )
+      afterSessionCommitAttemptForTesting?.invoke(committed)
+      committed
     }
   }
 
@@ -198,7 +250,9 @@ object MediaPreferences {
     source: QueueSource,
     index: Int,
     positionMs: Long,
+    shouldCommit: () -> Boolean = { true },
   ): Boolean = synchronized(queueMigrationLock) {
+    if (!shouldCommit()) return@synchronized false
     runCatching {
       buildSessionEditor(sharedPreferences, entries, source, index, positionMs).commit()
     }.getOrDefault(false)
@@ -341,36 +395,79 @@ object MediaPreferences {
   }
 
   fun saveIndex(context: Context, index: Int) {
-    prefs(context).edit().putInt(KEY_INDEX, index).apply()
+    synchronized(queueMigrationLock) {
+      prefs(context).edit().putInt(KEY_INDEX, index.coerceAtLeast(0)).apply()
+    }
   }
 
-  fun loadIndex(context: Context): Int = prefs(context).getInt(KEY_INDEX, 0)
+  fun loadIndex(context: Context): Int = synchronized(queueMigrationLock) {
+    prefs(context).getInt(KEY_INDEX, 0).coerceAtLeast(0)
+  }
 
   fun savePosition(context: Context, positionMs: Long) {
-    prefs(context).edit().putLong(KEY_POSITION, positionMs).apply()
+    synchronized(queueMigrationLock) {
+      prefs(context).edit().putLong(KEY_POSITION, positionMs.coerceAtLeast(0L)).apply()
+    }
   }
 
-  fun loadPosition(context: Context): Long = prefs(context).getLong(KEY_POSITION, 0L)
+  fun loadPosition(context: Context): Long = synchronized(queueMigrationLock) {
+    prefs(context).getLong(KEY_POSITION, 0L).coerceAtLeast(0L)
+  }
 
+  /**
+   * Atomically persists both [KEY_INDEX] and [KEY_POSITION] in one SharedPreferences transaction.
+   */
+  fun savePlaybackProgress(context: Context, index: Int, positionMs: Long) {
+    synchronized(queueMigrationLock) {
+      prefs(context).edit()
+        .putInt(KEY_INDEX, index.coerceAtLeast(0))
+        .putLong(KEY_POSITION, positionMs.coerceAtLeast(0L))
+        .apply()
+    }
+  }
+
+  /**
+   * Legacy read-only migration helper: returns `null` when `favorites_ids` has never been
+   * written to `media_prefs`, or an immutable copy of the stored set when present.
+   */
+  fun loadFavoritesIfPresent(context: Context): Set<String>? = synchronized(queueMigrationLock) {
+    val sp = prefs(context)
+    if (!sp.contains(KEY_FAVORITES)) return@synchronized null
+    val stored = sp.getStringSet(KEY_FAVORITES, emptySet()) ?: emptySet()
+    stored.toSet()
+  }
+
+  @Deprecated("Favorites are owned exclusively by UserPreferencesRepository.")
   fun saveFavorites(context: Context, ids: Set<String>) {
-    prefs(context).edit().putStringSet(KEY_FAVORITES, ids.toSet()).apply()
+    synchronized(queueMigrationLock) {
+      prefs(context).edit().putStringSet(KEY_FAVORITES, ids.toSet()).apply()
+    }
   }
 
-  fun loadFavorites(context: Context): MutableSet<String> {
+  @Deprecated("Favorites are owned exclusively by UserPreferencesRepository.")
+  fun loadFavorites(context: Context): MutableSet<String> = synchronized(queueMigrationLock) {
     val stored = prefs(context).getStringSet(KEY_FAVORITES, emptySet()) ?: emptySet()
-    return stored.toMutableSet()
+    stored.toMutableSet()
   }
 
   fun saveRepeatMode(context: Context, mode: Int) {
-    prefs(context).edit().putInt(KEY_REPEAT, mode.coerceIn(0, 2)).apply()
+    synchronized(queueMigrationLock) {
+      prefs(context).edit().putInt(KEY_REPEAT, mode.coerceIn(0, 2)).apply()
+    }
   }
 
-  fun loadRepeatMode(context: Context): Int = prefs(context).getInt(KEY_REPEAT, 0).coerceIn(0, 2)
+  fun loadRepeatMode(context: Context): Int = synchronized(queueMigrationLock) {
+    prefs(context).getInt(KEY_REPEAT, 0).coerceIn(0, 2)
+  }
 
   fun saveShuffleMode(context: Context, on: Boolean) {
-    prefs(context).edit().putBoolean(KEY_SHUFFLE, on).apply()
+    synchronized(queueMigrationLock) {
+      prefs(context).edit().putBoolean(KEY_SHUFFLE, on).apply()
+    }
   }
 
-  fun loadShuffleMode(context: Context): Boolean = prefs(context).getBoolean(KEY_SHUFFLE, false)
+  fun loadShuffleMode(context: Context): Boolean = synchronized(queueMigrationLock) {
+    prefs(context).getBoolean(KEY_SHUFFLE, false)
+  }
 }
 

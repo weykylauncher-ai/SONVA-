@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.aura.AuraSuggestion
 import com.example.data.model.AmbiguousVideoMatch
 import com.example.data.model.AudioTrack
 import com.example.data.model.PlaybackSnapshot
@@ -113,6 +114,7 @@ fun HomeScreen(
   onPlayQueueWithSource: ((List<AudioTrack>, Int, QueueSource) -> Unit)? = null,
   onPlayAllFromLibrary: ((List<AudioTrack>, QueueSource) -> Unit)? = null,
   onShuffleAllWithSource: ((List<AudioTrack>, QueueSource) -> Unit)? = null,
+  onAddTracksToPlaylist: ((String, List<String>) -> Unit)? = null,
   videoAccessState: VideoAccessState = if (hasMediaPermission) VideoAccessState.FULL else VideoAccessState.DENIED,
   videoViewMode: VideoViewMode = VideoViewMode.LIST,
   videoSortSpec: VideoSortSpec = VideoSortSpec(),
@@ -135,6 +137,10 @@ fun HomeScreen(
   onExcludeSelectedVideos: () -> Unit = {},
   onOpenHiddenVideos: () -> Unit = {},
   onResolveAmbiguousVideoMatch: (String, String) -> Unit = { _, _ -> },
+  auraSuggestions: List<AuraSuggestion> = emptyList(),
+  onAcceptAuraSuggestion: (AuraSuggestion) -> Unit = {},
+  onDismissAuraSuggestion: (String) -> Unit = {},
+  onOpenAuraProfile: () -> Unit = {},
 ) {
   val strings = LocalSonvaStrings.current
   val glass = LocalSonvaGlass.current
@@ -309,6 +315,11 @@ fun HomeScreen(
           onPlayWithSource = onPlayQueueWithSource,
           onPlayAllFromLibrary = onPlayAllFromLibrary,
           onShuffleAllWithSource = onShuffleAllWithSource,
+          onAddTracksToPlaylist = onAddTracksToPlaylist,
+          auraSuggestions = auraSuggestions,
+          onAcceptAuraSuggestion = onAcceptAuraSuggestion,
+          onDismissAuraSuggestion = onDismissAuraSuggestion,
+          onOpenAuraProfile = onOpenAuraProfile,
         )
       }
     }

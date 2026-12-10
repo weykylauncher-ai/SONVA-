@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,12 +98,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.CanvasRefreshRateMode
+import com.example.data.model.CanvasSettings
+import com.example.data.model.CanvasSmoothingPreset
 import com.example.data.model.VisualizerFrame
 import com.example.data.model.VisualizerStyle
 import com.example.playback.pegel.GAIN_LIMIT_DB
 import com.example.playback.pegel.GAIN_STEP_DB
 import com.example.playback.pegel.SoundState
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -421,10 +427,14 @@ fun SonvaSpectrumCard(
   onRequestMicPermission: () -> Unit,
   modifier: Modifier = Modifier,
   canvasHeight: Dp = 74.dp,
+  isUiVisible: Boolean = true,
+  canvasSettings: CanvasSettings = CanvasSettings(),
+  onOpenCanvasTuning: (() -> Unit)? = null,
 ) {
   val strings = LocalSonvaAudioStrings.current
   val latestFrame by rememberUpdatedState(frame)
   val latestPlaying by rememberUpdatedState(isPlaying)
+  val latestSettings by rememberUpdatedState(canvasSettings)
   val hasSignalAccess = micGranted || !visualizerNeedsMic
 
   val bandCount = 26
@@ -435,7 +445,10 @@ fun SonvaSpectrumCard(
   val wavePath = remember { Path() }
   var renderTick by remember { mutableIntStateOf(0) }
 
-  LaunchedEffect(dspEnabled, isPlaying, hasSignalAccess, frame) {
+  LaunchedEffect(dspEnabled, isPlaying, hasSignalAccess, isUiVisible) {
+    if (!isUiVisible) {
+      return@LaunchedEffect
+    }
     if (!dspEnabled || !hasSignalAccess) {
       animBins.fill(0f)
       animPeaks.fill(0f)
@@ -443,57 +456,83 @@ fun SonvaSpectrumCard(
       renderTick++
       return@LaunchedEffect
     }
-    var lastNanos = 0L
+    val wakeSignal = Channel<Unit>(Channel.CONFLATED)
+    launch {
+      snapshotFlow { Triple(latestFrame, latestSettings, latestPlaying) }
+        .collect { wakeSignal.trySend(Unit) }
+    }
+    var lastDrawNanos = 0L
     while (isActive) {
-      var settled = false
-      withFrameNanos { now ->
-        val dtSec = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
-        lastNanos = now
-        val f = latestFrame
-        val decayRate = dtSec * 3.8f
-        val peakDrop = dtSec * 0.7f
-        var maxDelta = 0f
+      var lastNanos = 0L
+      while (isActive) {
+        var settled = false
+        withFrameNanos { now ->
+          val cfg = latestSettings
+          val minDrawStepNs = if (cfg.refreshRateMode == CanvasRefreshRateMode.ECO_30HZ) {
+            31_000_000L
+          } else {
+            0L
+          }
+          if (lastDrawNanos != 0L && minDrawStepNs > 0L && (now - lastDrawNanos) < minDrawStepNs) {
+            return@withFrameNanos
+          }
+          lastDrawNanos = now
 
-        for (i in 0 until bandCount) {
-          val target = if (latestPlaying && f.bins.isNotEmpty()) {
-            val srcIdx = ((i.toFloat() / bandCount) * f.bins.size).toInt().coerceIn(0, f.bins.lastIndex)
-            f.bins[srcIdx].coerceIn(0f, 1f)
-          } else {
-            0f
+          val dtSec = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+          lastNanos = now
+          val f = latestFrame
+          val (attackSpeed, decayRateScale) = when (cfg.smoothing) {
+            CanvasSmoothingPreset.SNAPPY -> 38f to 5.2f
+            CanvasSmoothingPreset.BALANCED -> 28f to 3.8f
+            CanvasSmoothingPreset.SILKY -> 16f to 2.1f
           }
-          val cur = animBins[i]
-          val next = if (target >= cur) {
-            cur + (target - cur) * minOf(1f, dtSec * 28f)
-          } else {
-            (cur - decayRate).coerceAtLeast(target)
-          }
-          animBins[i] = next
-          maxDelta = max(maxDelta, abs(target - next))
+          val decayRate = dtSec * decayRateScale
+          val peakDrop = dtSec * 0.7f
+          var maxDelta = 0f
 
-          val prevPeak = animPeaks[i]
-          val nextPeak = if (next > prevPeak) {
-            next
-          } else {
-            max(next, (prevPeak - peakDrop).coerceAtLeast(0f))
+          for (i in 0 until bandCount) {
+            val target = if (latestPlaying && f.bins.isNotEmpty()) {
+              val srcIdx = ((i.toFloat() / bandCount) * f.bins.size).toInt().coerceIn(0, f.bins.lastIndex)
+              f.bins[srcIdx].coerceIn(0f, 1f)
+            } else {
+              0f
+            }
+            val cur = animBins[i]
+            val next = if (target >= cur) {
+              cur + (target - cur) * minOf(1f, dtSec * attackSpeed)
+            } else {
+              (cur - decayRate).coerceAtLeast(target)
+            }
+            animBins[i] = next
+            maxDelta = max(maxDelta, abs(target - next))
+
+            val prevPeak = animPeaks[i]
+            val nextPeak = if (next > prevPeak) {
+              next
+            } else {
+              max(next, (prevPeak - peakDrop).coerceAtLeast(0f))
+            }
+            animPeaks[i] = nextPeak
+            maxDelta = max(maxDelta, abs(nextPeak - next))
           }
-          animPeaks[i] = nextPeak
-          maxDelta = max(maxDelta, abs(nextPeak - next))
-        }
-        for (i in 0 until waveCount) {
-          val target = if (latestPlaying && f.waveform.isNotEmpty()) {
-            val srcIdx = ((i.toFloat() / waveCount) * f.waveform.size).toInt().coerceIn(0, f.waveform.lastIndex)
-            f.waveform[srcIdx].coerceIn(-1f, 1f)
-          } else {
-            0f
+          for (i in 0 until waveCount) {
+            val target = if (latestPlaying && f.waveform.isNotEmpty()) {
+              val srcIdx = ((i.toFloat() / waveCount) * f.waveform.size).toInt().coerceIn(0, f.waveform.lastIndex)
+              f.waveform[srcIdx].coerceIn(-1f, 1f)
+            } else {
+              0f
+            }
+            val nextW = animWave[i] + (target - animWave[i]) * minOf(1f, dtSec * 22f)
+            animWave[i] = nextW
+            maxDelta = max(maxDelta, abs(target - nextW))
           }
-          val nextW = animWave[i] + (target - animWave[i]) * minOf(1f, dtSec * 22f)
-          animWave[i] = nextW
-          maxDelta = max(maxDelta, abs(target - nextW))
+          renderTick++
+          settled = maxDelta < 0.003f
         }
-        renderTick++
-        settled = maxDelta < 0.003f
+        if (settled) break
       }
-      if (settled) break
+      if (!isActive) break
+      wakeSignal.receive()
     }
   }
 
@@ -731,6 +770,23 @@ fun SonvaSpectrumCard(
                 )
               }
             }
+          }
+        }
+
+        if (onOpenCanvasTuning != null) {
+          IconButton(
+            onClick = onOpenCanvasTuning,
+            modifier = Modifier
+              .align(Alignment.TopStart)
+              .size(48.dp)
+              .testTag("sonva_canvas_tune_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Tune,
+              contentDescription = strings.canvasTuningTitle,
+              tint = Color(0xFFD5DEE6).copy(alpha = 0.72f),
+              modifier = Modifier.size(16.dp),
+            )
           }
         }
 

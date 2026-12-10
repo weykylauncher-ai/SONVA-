@@ -11,7 +11,7 @@ enum class SonvaThemeMode(val wireName: String) {
 
   companion object {
     fun fromWireName(value: String?): SonvaThemeMode =
-      entries.firstOrNull { it.wireName == value } ?: COLORFUL
+      entries.firstOrNull { it.wireName == value } ?: DARK
   }
 }
 
@@ -286,6 +286,14 @@ data class VolumeSyncState(
 )
 
 @Immutable
+@Serializable
+data class VideoPlaybackPositionEntry(
+  val positionMs: Long,
+  val durationMs: Long = 0L,
+  val updatedAtMs: Long = 0L,
+)
+
+@Immutable
 data class HiddenVaultLockState(
   val isPinConfigured: Boolean = false,
   val biometricEnabled: Boolean = false,
@@ -352,6 +360,72 @@ data class VisualizerFrame(
   val peakLevel: Float = 0f,
   val isBeat: Boolean = false,
   val timestampMs: Long = 0L,
+)
+
+enum class CanvasSmoothingPreset(
+  val wireName: String,
+  val attackCoeff: Float,
+  val decayCoeff: Float,
+) {
+  SNAPPY("snappy", attackCoeff = 0.84f, decayCoeff = 0.36f),
+  BALANCED("balanced", attackCoeff = 0.68f, decayCoeff = 0.25f),
+  SILKY("silky", attackCoeff = 0.46f, decayCoeff = 0.14f);
+
+  companion object {
+    fun fromWireName(raw: String?): CanvasSmoothingPreset =
+      entries.firstOrNull { it.wireName == raw } ?: BALANCED
+  }
+}
+
+enum class CanvasFrequencyTilt(
+  val wireName: String,
+  val bassGain: Float,
+  val midGain: Float,
+  val highGain: Float,
+) {
+  NEUTRAL("neutral", bassGain = 1.0f, midGain = 1.0f, highGain = 1.0f),
+  BASS_FOCUS("bass_focus", bassGain = 1.32f, midGain = 0.96f, highGain = 0.84f),
+  VOCAL_CLEAR("vocal_clear", bassGain = 0.86f, midGain = 1.28f, highGain = 1.04f),
+  AIRY_TREBLE("airy_treble", bassGain = 0.88f, midGain = 1.0f, highGain = 1.34f);
+
+  companion object {
+    fun fromWireName(raw: String?): CanvasFrequencyTilt =
+      entries.firstOrNull { it.wireName == raw } ?: NEUTRAL
+  }
+}
+
+enum class CanvasRefreshRateMode(
+  val wireName: String,
+  val minIntervalMs: Long,
+) {
+  STANDARD_60HZ("standard_60hz", 16L),
+  ECO_30HZ("eco_30hz", 33L);
+
+  companion object {
+    fun fromWireName(raw: String?): CanvasRefreshRateMode =
+      entries.firstOrNull { it.wireName == raw } ?: STANDARD_60HZ
+  }
+}
+
+@Immutable
+data class CanvasSettings(
+  val smoothing: CanvasSmoothingPreset = CanvasSmoothingPreset.BALANCED,
+  val sensitivity: Float = 1.0f,
+  val frequencyTilt: CanvasFrequencyTilt = CanvasFrequencyTilt.NEUTRAL,
+  val refreshRateMode: CanvasRefreshRateMode = CanvasRefreshRateMode.STANDARD_60HZ,
+) {
+  fun normalized(): CanvasSettings = copy(
+    sensitivity = sensitivity.coerceIn(0.5f, 1.8f),
+  )
+}
+
+@Immutable
+data class CanvasPerformanceSnapshot(
+  val isActive: Boolean = false,
+  val usingDirectPcm: Boolean = false,
+  val framesProcessed: Long = 0L,
+  val framesSkippedThrottle: Long = 0L,
+  val lastComputeMicros: Long = 0L,
 )
 
 @Immutable
@@ -581,4 +655,44 @@ data class CacheStorageStats(
   val trimTempBytes: Long = 0L,
   val waveformEntryCount: Int = 0,
 )
+
+@Immutable
+@Serializable
+data class VerseTrackPreferences(
+  val syncOffsetMs: Long = DEFAULT_SYNC_OFFSET_MS,
+  val fontScaleLevel: Int = DEFAULT_FONT_SCALE_LEVEL,
+  val updatedAtMs: Long = 0L,
+) {
+  fun normalized(): VerseTrackPreferences = copy(
+    syncOffsetMs = syncOffsetMs.coerceIn(MIN_SYNC_OFFSET_MS, MAX_SYNC_OFFSET_MS),
+    fontScaleLevel = fontScaleLevel.coerceIn(MIN_FONT_SCALE_LEVEL, MAX_FONT_SCALE_LEVEL),
+  )
+
+  val isDefault: Boolean
+    get() = syncOffsetMs == DEFAULT_SYNC_OFFSET_MS && fontScaleLevel == DEFAULT_FONT_SCALE_LEVEL
+
+  companion object {
+    const val DEFAULT_SYNC_OFFSET_MS = 0L
+    const val MIN_SYNC_OFFSET_MS = -15_000L
+    const val MAX_SYNC_OFFSET_MS = 15_000L
+    const val DEFAULT_FONT_SCALE_LEVEL = 1
+    const val MIN_FONT_SCALE_LEVEL = 0
+    const val MAX_FONT_SCALE_LEVEL = 2
+
+    fun resolveTrackKey(track: AudioTrack?): String? {
+      if (track == null) return null
+      val id = track.id.trim()
+      if (id.isNotEmpty()) return id
+      val uri = track.uri.trim()
+      if (uri.isNotEmpty()) return "__uri__:$uri"
+      val path = track.path?.trim().orEmpty()
+      if (path.isNotEmpty()) return "__path__:$path"
+      val hasTitle = track.title.isNotBlank() || track.displayName.isNotBlank()
+      val hasArtist = track.artist.trim().let { it.isNotEmpty() && it != "<unknown>" }
+      if (!hasTitle && !hasArtist && track.durationMs <= 0L) return null
+      return "__meta__:${track.displayTitle.lowercase()}|${track.displayArtist.lowercase()}|${track.durationMs}"
+    }
+  }
+}
+
 

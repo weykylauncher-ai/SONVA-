@@ -64,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,13 +74,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
+import com.example.data.media.MediaStoreRepository
 import com.example.data.model.AmbiguousVideoMatch
 import com.example.data.model.SonvaThemeMode
 import com.example.data.model.SortDirection
@@ -671,15 +677,44 @@ fun VideoListItemCard(
   onRemoveSingleFromApp: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
+  val density = LocalDensity.current
   val strings = LocalSonvaStrings.current
   val glass = LocalSonvaGlass.current
   val accent = MaterialTheme.colorScheme.primary
   val accessible = video.isAccessible
-  val thumbModel: Any? = remember(video.thumbnailUri, accessible) {
+  val initialThumbModel: Any? = remember(video.thumbnailUri, accessible) {
     if (!accessible) null
     else video.thumbnailUri.takeIf { it.isNotBlank() }?.let { raw ->
       val uri = Uri.parse(raw)
-      if (uri.scheme == "file") File(uri.path.orEmpty()) else uri
+      if (uri.scheme == "file") File(uri.path.orEmpty()).takeIf { it.exists() && it.length() > 0L } else uri
+    }
+  }
+  val resolvedThumbData by produceState<Any?>(
+    initialValue = initialThumbModel,
+    video.id,
+    video.uri,
+    video.thumbnailUri,
+    accessible,
+  ) {
+    if (initialThumbModel != null) {
+      value = initialThumbModel
+    } else if (accessible && video.uri.isNotBlank()) {
+      value = MediaStoreRepository.resolveVideoThumbnailFile(context, video)
+    } else {
+      value = null
+    }
+  }
+  val thumbModel: ImageRequest? = remember(resolvedThumbData, density.density, context, video.sizeBytes, video.dateModifiedSec) {
+    resolvedThumbData?.let { data ->
+      val wPx = with(density) { 114.dp.roundToPx().coerceIn(96, 480) }
+      val hPx = with(density) { 70.dp.roundToPx().coerceIn(64, 320) }
+      ImageRequest.Builder(context)
+        .data(data)
+        .size(wPx, hPx)
+        .precision(Precision.INEXACT)
+        .memoryCacheKey("vlist:${video.id}:${video.sizeBytes}:${video.dateModifiedSec}:${wPx}x$hPx")
+        .build()
     }
   }
   var cardMenuExpanded by remember { mutableStateOf(false) }
@@ -941,15 +976,51 @@ fun VideoGridItemCard(
   onRemoveSingleFromApp: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
+  val density = LocalDensity.current
   val strings = LocalSonvaStrings.current
   val glass = LocalSonvaGlass.current
   val accent = MaterialTheme.colorScheme.primary
   val accessible = video.isAccessible
-  val thumbModel: Any? = remember(video.thumbnailUri, accessible) {
+  val initialThumbModel: Any? = remember(video.thumbnailUri, accessible) {
     if (!accessible) null
     else video.thumbnailUri.takeIf { it.isNotBlank() }?.let { raw ->
       val uri = Uri.parse(raw)
-      if (uri.scheme == "file") File(uri.path.orEmpty()) else uri
+      if (uri.scheme == "file") File(uri.path.orEmpty()).takeIf { it.exists() && it.length() > 0L } else uri
+    }
+  }
+  val resolvedThumbData by produceState<Any?>(
+    initialValue = initialThumbModel,
+    video.id,
+    video.uri,
+    video.thumbnailUri,
+    accessible,
+  ) {
+    if (initialThumbModel != null) {
+      value = initialThumbModel
+    } else if (accessible && video.uri.isNotBlank()) {
+      value = MediaStoreRepository.resolveVideoThumbnailFile(context, video)
+    } else {
+      value = null
+    }
+  }
+  val thumbModel: ImageRequest? = remember(
+    resolvedThumbData,
+    isCompactThreeCol,
+    density.density,
+    context,
+    video.sizeBytes,
+    video.dateModifiedSec,
+  ) {
+    resolvedThumbData?.let { data ->
+      val wPx = with(density) { (if (isCompactThreeCol) 128.dp else 192.dp).roundToPx().coerceIn(96, 512) }
+      val hPx = with(density) { (if (isCompactThreeCol) 128.dp else 120.dp).roundToPx().coerceIn(96, 512) }
+      ImageRequest.Builder(context)
+        .data(data)
+        .size(wPx, hPx)
+        .precision(Precision.INEXACT)
+        .memoryCacheKey("vgrid:${video.id}:${video.sizeBytes}:${video.dateModifiedSec}:${wPx}x$hPx")
+        .build()
     }
   }
   var cardMenuExpanded by remember { mutableStateOf(false) }

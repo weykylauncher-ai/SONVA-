@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
 
 plugins {
   alias(libs.plugins.android.application)
@@ -64,7 +65,33 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        it.maxHeapSize = "2048m"
+        val explicitMavenRepo = System.getProperty("maven.repo.local")
+        if (!explicitMavenRepo.isNullOrBlank()) {
+          it.systemProperty("maven.repo.local", explicitMavenRepo)
+        } else {
+          val robolectricSubpath = "org/robolectric/android-all-instrumented"
+          val userHomeRepo = File(System.getProperty("user.home"), ".m2/repository")
+          val envRepo = System.getenv("MAVEN_REPO_LOCAL")?.let { path -> File(path) }
+          val sharedContainerRepo = File("/home/appuser/.m2/repository")
+          val resolvedRepo =
+            listOfNotNull(
+              userHomeRepo.takeIf { repo -> File(repo, robolectricSubpath).isDirectory },
+              envRepo?.takeIf { repo -> repo.isDirectory },
+              sharedContainerRepo.takeIf { repo -> File(repo, robolectricSubpath).isDirectory },
+            )
+              .firstOrNull()
+          if (resolvedRepo != null) {
+            it.systemProperty("maven.repo.local", resolvedRepo.absolutePath)
+          }
+        }
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

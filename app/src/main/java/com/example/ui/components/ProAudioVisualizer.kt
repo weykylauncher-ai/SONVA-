@@ -37,12 +37,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +67,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.VisualizerFrame
 import com.example.data.model.VisualizerStyle
 import com.example.ui.i18n.LocalSonvaStrings
@@ -71,7 +77,9 @@ import com.example.ui.theme.ThermalHigh
 import com.example.ui.theme.ThermalLow
 import com.example.ui.theme.ThermalMid
 import com.example.ui.theme.ThermalPeak
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -139,8 +147,24 @@ fun ProAudioVisualizer(
     }
   }
   var renderTick by remember { mutableIntStateOf(0) }
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var isStarted by remember(lifecycleOwner) {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+  }
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> isStarted = true
+        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isStarted = false
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
-  LaunchedEffect(enabled, isPlaying, hasSignalAccess) {
+  LaunchedEffect(enabled, isPlaying, hasSignalAccess, isStarted) {
+    if (!isStarted) return@LaunchedEffect
     if (!enabled || !hasSignalAccess) {
       animBins.fill(0f)
       animPeaks.fill(0f)
@@ -154,79 +178,96 @@ fun ProAudioVisualizer(
       return@LaunchedEffect
     }
 
-    var lastNanos = 0L
+    val wakeSignal = Channel<Unit>(Channel.CONFLATED)
+    launch {
+      snapshotFlow { Pair(latestFrame, latestPlaying) }
+        .collect { wakeSignal.trySend(Unit) }
+    }
     while (isActive) {
-      var settledAtZero = false
-      withFrameNanos { now ->
-        val dtSec = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-        lastNanos = now
+      var lastNanos = 0L
+      while (isActive) {
+        var settled = false
+        withFrameNanos { now ->
+          val dtSec = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+          lastNanos = now
 
-        val target = latestFrame
-        val activeSignal = latestPlaying
-        val binSmooth = (dtSec * 22f).coerceIn(0.12f, 0.78f)
-        val releaseSmooth = (dtSec * 11f).coerceIn(0.06f, 0.45f)
-        val waveSmooth = (dtSec * 26f).coerceIn(0.18f, 0.85f)
+          val target = latestFrame
+          val activeSignal = latestPlaying
+          val binSmooth = (dtSec * 22f).coerceIn(0.12f, 0.78f)
+          val releaseSmooth = (dtSec * 11f).coerceIn(0.06f, 0.45f)
+          val waveSmooth = (dtSec * 26f).coerceIn(0.18f, 0.85f)
 
-        var maxEnergy = 0f
-        for (i in 0 until bandCount) {
-          val tgtBin = if (activeSignal) target.bins.getOrElse(i) { 0f }.coerceIn(0f, 1f) else 0f
-          val curBin = animBins[i]
-          val k = if (tgtBin >= curBin) binSmooth else releaseSmooth
-          val nextBin = (curBin + (tgtBin - curBin) * k).coerceIn(0f, 1f)
-          animBins[i] = nextBin
-          if (nextBin > maxEnergy) maxEnergy = nextBin
+          var maxEnergy = 0f
+          var maxDelta = 0f
+          for (i in 0 until bandCount) {
+            val tgtBin = if (activeSignal) target.bins.getOrElse(i) { 0f }.coerceIn(0f, 1f) else 0f
+            val curBin = animBins[i]
+            val k = if (tgtBin >= curBin) binSmooth else releaseSmooth
+            val nextBin = (curBin + (tgtBin - curBin) * k).coerceIn(0f, 1f)
+            animBins[i] = nextBin
+            maxDelta = max(maxDelta, abs(tgtBin - nextBin))
+            if (nextBin > maxEnergy) maxEnergy = nextBin
 
-          val tgtPeak = if (activeSignal) target.peaks.getOrElse(i) { 0f }.coerceIn(0f, 1f) else 0f
-          val curPeak = animPeaks[i]
-          val nextPeak = if (tgtPeak >= curPeak) {
-            tgtPeak
-          } else {
-            max(nextBin, (curPeak - dtSec * 0.55f).coerceAtLeast(0f))
+            val tgtPeak = if (activeSignal) target.peaks.getOrElse(i) { 0f }.coerceIn(0f, 1f) else 0f
+            val curPeak = animPeaks[i]
+            val nextPeak = if (tgtPeak >= curPeak) {
+              tgtPeak
+            } else {
+              max(nextBin, (curPeak - dtSec * 0.55f).coerceAtLeast(0f))
+            }
+            animPeaks[i] = nextPeak
+            maxDelta = max(maxDelta, abs(max(tgtPeak, nextBin) - nextPeak))
+            if (nextPeak > maxEnergy) maxEnergy = nextPeak
           }
-          animPeaks[i] = nextPeak
-          if (nextPeak > maxEnergy) maxEnergy = nextPeak
+
+          for (i in 0 until waveCount) {
+            val tgtW = if (activeSignal) target.waveform.getOrElse(i) { 0f }.coerceIn(-1f, 1f) else 0f
+            val nextW = animWave[i] + (tgtW - animWave[i]) * waveSmooth
+            animWave[i] = nextW
+            maxDelta = max(maxDelta, abs(tgtW - nextW))
+            val absW = abs(nextW)
+            if (absW > maxEnergy) maxEnergy = absW
+          }
+
+          val tgtBeat = if (activeSignal) target.beatPulse.coerceIn(0f, 1f) else 0f
+          val beatK = if (tgtBeat >= animState.beatPulse) 0.72f else (dtSec * 10f).coerceIn(0.08f, 0.35f)
+          animState.beatPulse = (animState.beatPulse + (tgtBeat - animState.beatPulse) * beatK).coerceIn(0f, 1f)
+          maxDelta = max(maxDelta, abs(tgtBeat - animState.beatPulse))
+
+          val tgtPeakMeter = if (activeSignal) target.peakLevel.coerceIn(0f, 1f) else 0f
+          val pkK = if (tgtPeakMeter >= animState.peakLevel) 0.75f else (dtSec * 9f).coerceIn(0.06f, 0.30f)
+          animState.peakLevel = (animState.peakLevel + (tgtPeakMeter - animState.peakLevel) * pkK).coerceIn(0f, 1f)
+          maxDelta = max(maxDelta, abs(tgtPeakMeter - animState.peakLevel))
+
+          val tgtBass = if (activeSignal) target.bassEnergy.coerceIn(0f, 1f) else 0f
+          val tgtMid = if (activeSignal) target.midEnergy.coerceIn(0f, 1f) else 0f
+          val tgtHigh = if (activeSignal) target.highEnergy.coerceIn(0f, 1f) else 0f
+          animState.bass += (tgtBass - animState.bass) * binSmooth
+          animState.mid += (tgtMid - animState.mid) * binSmooth
+          animState.high += (tgtHigh - animState.high) * binSmooth
+          animState.phase += dtSec * (1.8f + animState.beatPulse * 2.6f)
+          if (animState.phase > (PI * 2f).toFloat()) animState.phase -= (PI * 2f).toFloat()
+
+          if (!activeSignal && maxEnergy < 0.002f && animState.beatPulse < 0.002f && animState.peakLevel < 0.002f) {
+            animBins.fill(0f)
+            animPeaks.fill(0f)
+            animWave.fill(0f)
+            animState.beatPulse = 0f
+            animState.peakLevel = 0f
+            animState.bass = 0f
+            animState.mid = 0f
+            animState.high = 0f
+            settled = true
+          } else {
+            settled = maxDelta < 0.003f
+          }
+
+          renderTick++
         }
-
-        for (i in 0 until waveCount) {
-          val tgtW = if (activeSignal) target.waveform.getOrElse(i) { 0f }.coerceIn(-1f, 1f) else 0f
-          val nextW = animWave[i] + (tgtW - animWave[i]) * waveSmooth
-          animWave[i] = nextW
-          val absW = abs(nextW)
-          if (absW > maxEnergy) maxEnergy = absW
-        }
-
-        val tgtBeat = if (activeSignal) target.beatPulse.coerceIn(0f, 1f) else 0f
-        val beatK = if (tgtBeat >= animState.beatPulse) 0.72f else (dtSec * 10f).coerceIn(0.08f, 0.35f)
-        animState.beatPulse = (animState.beatPulse + (tgtBeat - animState.beatPulse) * beatK).coerceIn(0f, 1f)
-
-        val tgtPeakMeter = if (activeSignal) target.peakLevel.coerceIn(0f, 1f) else 0f
-        val pkK = if (tgtPeakMeter >= animState.peakLevel) 0.75f else (dtSec * 9f).coerceIn(0.06f, 0.30f)
-        animState.peakLevel = (animState.peakLevel + (tgtPeakMeter - animState.peakLevel) * pkK).coerceIn(0f, 1f)
-
-        val tgtBass = if (activeSignal) target.bassEnergy.coerceIn(0f, 1f) else 0f
-        val tgtMid = if (activeSignal) target.midEnergy.coerceIn(0f, 1f) else 0f
-        val tgtHigh = if (activeSignal) target.highEnergy.coerceIn(0f, 1f) else 0f
-        animState.bass += (tgtBass - animState.bass) * binSmooth
-        animState.mid += (tgtMid - animState.mid) * binSmooth
-        animState.high += (tgtHigh - animState.high) * binSmooth
-        animState.phase += dtSec * (1.8f + animState.beatPulse * 2.6f)
-        if (animState.phase > (PI * 2f).toFloat()) animState.phase -= (PI * 2f).toFloat()
-
-        if (!activeSignal && maxEnergy < 0.002f && animState.beatPulse < 0.002f && animState.peakLevel < 0.002f) {
-          animBins.fill(0f)
-          animPeaks.fill(0f)
-          animWave.fill(0f)
-          animState.beatPulse = 0f
-          animState.peakLevel = 0f
-          animState.bass = 0f
-          animState.mid = 0f
-          animState.high = 0f
-          settledAtZero = true
-        }
-
-        renderTick++
+        if (settled) break
       }
-      if (settledAtZero) break
+      if (!isActive) break
+      wakeSignal.receive()
     }
   }
 

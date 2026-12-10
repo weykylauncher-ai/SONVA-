@@ -23,4 +23,8 @@
     <string name="cd_select_videos">تحديد الفيديوهات</string>
     <string name="cd_lock_vault">قفل الخزنة</string>
     <string name="cd_video_options">خيارات الفيديو</string>
+    <string name="notification_channel_audio">تشغيل الصوتيات</string>
+    <string name="notification_channel_video">تشغيل الفيديو</string>
+    <string name="media_action_favorite">المفضلة</string>
+    <string name="media_action_repeat">التكرار</string>
 </resources>

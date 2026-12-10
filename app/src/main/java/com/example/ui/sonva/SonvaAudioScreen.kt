@@ -77,17 +77,23 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.BuildConfig
 import com.example.data.model.AppLanguage
+import com.example.data.model.CanvasPerformanceSnapshot
+import com.example.data.model.CanvasSettings
 import com.example.data.model.PlaybackSnapshot
 import com.example.data.model.VisualizerFrame
 import com.example.data.model.VisualizerStyle
 import com.example.data.pegel.PegelNameError
 import com.example.playback.MediaEngineHolder
+import com.example.playback.pegel.ReverbRoom
 import com.example.playback.pegel.SoundState
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.findActivity
@@ -129,7 +135,25 @@ fun SonvaAudioScreen(
   val playbackState by playerVm.playbackState.collectAsStateWithLifecycle()
   val visualizerFrame by playerVm.visualizerFrame.collectAsStateWithLifecycle()
   val visualizerNeedsMic by playerVm.visualizerNeedsMic.collectAsStateWithLifecycle()
-  val eqPrefsState by playerVm.equalizerState.collectAsStateWithLifecycle()
+  val visualizerStyle by playerVm.visualizerStyle.collectAsStateWithLifecycle()
+  val canvasSettings by playerVm.canvasSettings.collectAsStateWithLifecycle()
+  val canvasTelemetry by playerVm.canvasTelemetry.collectAsStateWithLifecycle()
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var isLifecycleStarted by remember(lifecycleOwner) {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+  }
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> isLifecycleStarted = true
+        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isLifecycleStarted = false
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   var micGranted by remember {
     mutableStateOf(
@@ -143,9 +167,9 @@ fun SonvaAudioScreen(
     contract = ActivityResultContracts.RequestPermission(),
   ) { granted ->
     micGranted = granted
-    if (granted) {
+    if (granted && isLifecycleStarted) {
       playerVm.setVisualizerActive(true)
-    } else {
+    } else if (!granted) {
       val act = context.findActivity()
       val permanentlyDenied = act != null && !ActivityCompat.shouldShowRequestPermissionRationale(
         act,
@@ -162,14 +186,13 @@ fun SonvaAudioScreen(
       PackageManager.PERMISSION_GRANTED
     if (nowGranted != micGranted) {
       micGranted = nowGranted
-      if (nowGranted) {
+      if (nowGranted && isLifecycleStarted) {
         playerVm.setVisualizerActive(true)
       }
     }
   }
 
   DisposableEffect(playerVm) {
-    playerVm.setVisualizerActive(true)
     onDispose {
       playerVm.setVisualizerActive(false)
     }
@@ -204,7 +227,7 @@ fun SonvaAudioScreen(
     playbackState = playbackState,
     visualizerFrame = visualizerFrame,
     visualizerNeedsMic = visualizerNeedsMic,
-    visualizerStyle = eqPrefsState.visualizerStyle,
+    visualizerStyle = visualizerStyle,
     micGranted = micGranted,
     profilesVm = profilesVm,
     onBack = onBack,
@@ -240,11 +263,14 @@ fun SonvaAudioScreen(
       soundVm.saveAsPreset(name)
     },
     onDeletePreset = soundVm::deletePreset,
-    onMutateSound = { transform ->
-      if (!soundUi.enabled) soundVm.setEnabled(true)
-      soundVm.mutate(transform)
-    },
+    onMutateSound = soundVm::mutate,
     onMasterVolumeChange = soundVm::setMasterVolumePercent,
+    canvasSettings = canvasSettings,
+    canvasTelemetry = canvasTelemetry,
+    isLifecycleStarted = isLifecycleStarted,
+    onVisualizerVisibilityChanged = playerVm::setVisualizerActive,
+    onUpdateCanvasSettings = playerVm::updateCanvasSettings,
+    onResetCanvasSettings = playerVm::resetCanvasSettings,
   )
 }
 
@@ -275,6 +301,12 @@ fun SonvaAudioScreenContent(
   onDeletePreset: (String) -> Unit,
   onMutateSound: ((SoundState) -> SoundState) -> Unit,
   onMasterVolumeChange: (Int) -> Unit,
+  canvasSettings: CanvasSettings = CanvasSettings(),
+  canvasTelemetry: CanvasPerformanceSnapshot = CanvasPerformanceSnapshot(),
+  isLifecycleStarted: Boolean = true,
+  onVisualizerVisibilityChanged: ((Boolean) -> Unit)? = null,
+  onUpdateCanvasSettings: (((CanvasSettings) -> CanvasSettings) -> Unit)? = null,
+  onResetCanvasSettings: (() -> Unit)? = null,
 ) {
   val palette = rememberSonvaAudioPalette()
   val pegelStrings = remember(language) { pegelStringsFor(language) }
@@ -286,7 +318,15 @@ fun SonvaAudioScreenContent(
   var selectedDrawerItem by rememberSaveable { mutableStateOf(SonvaDrawerItem.PROFILES) }
   var activeDrawerSubPanel by rememberSaveable { mutableStateOf<SonvaDrawerItem?>(null) }
   var showPresetsSheet by rememberSaveable { mutableStateOf(false) }
+  var showCanvasTuningSheet by rememberSaveable { mutableStateOf(false) }
   var askPresetName by rememberSaveable { mutableStateOf(false) }
+
+  val isVisualizerVisible = isLifecycleStarted &&
+    activeTab == SonvaMainTab.EQUALIZER &&
+    activeDrawerSubPanel == null
+  LaunchedEffect(isVisualizerVisible, onVisualizerVisibilityChanged) {
+    onVisualizerVisibilityChanged?.invoke(isVisualizerVisible)
+  }
 
   BackHandler(enabled = activeDrawerSubPanel != null || isDrawerOpen) {
     when {
@@ -367,6 +407,13 @@ fun SonvaAudioScreenContent(
                       onSelectStyle = onSelectVisualizerStyle,
                       onRequestMicPermission = onRequestMicPermission,
                       canvasHeight = eqCanvasHeight,
+                      isUiVisible = isVisualizerVisible,
+                      canvasSettings = canvasSettings,
+                      onOpenCanvasTuning = if (onUpdateCanvasSettings != null) {
+                        { showCanvasTuningSheet = true }
+                      } else {
+                        null
+                      },
                     )
 
                     EqualizerTabContent(
@@ -422,6 +469,9 @@ fun SonvaAudioScreenContent(
                       },
                       onMasterVolumeChange = onMasterVolumeChange,
                       onSelectReverb = { room ->
+                        if (room != ReverbRoom.NONE) {
+                          ensurePegelEnabled()
+                        }
                         onMutateSound { it.copy(reverb = room) }
                       },
                     )
@@ -503,6 +553,19 @@ fun SonvaAudioScreenContent(
             },
             onDelete = onDeletePreset,
             onDismiss = { showPresetsSheet = false },
+          )
+        }
+      }
+
+      if (showCanvasTuningSheet && onUpdateCanvasSettings != null) {
+        CompositionLocalProvider(LocalLayoutDirection provides naturalLayoutDirection) {
+          SonvaCanvasTuningSheet(
+            settings = canvasSettings,
+            telemetry = canvasTelemetry,
+            palette = palette,
+            onUpdate = onUpdateCanvasSettings,
+            onReset = { onResetCanvasSettings?.invoke() },
+            onDismiss = { showCanvasTuningSheet = false },
           )
         }
       }

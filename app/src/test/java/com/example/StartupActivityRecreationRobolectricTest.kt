@@ -8,8 +8,12 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration as WorkConfiguration
 import androidx.work.WorkManager
+import com.example.data.model.AudioTrack
+import com.example.data.model.QueueSource
 import com.example.data.preferences.LegacyFlutterPrefsMigrator
 import com.example.data.preferences.UserPreferencesRepository
+import com.example.playback.MediaEngineHolder
+import com.example.playback.PlaybackService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,7 +21,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -66,9 +73,32 @@ class StartupActivityRecreationRobolectricTest {
   @After
   fun tearDown() {
     UserPreferencesRepository.setInstanceForTesting(null)
-    runBlocking {
-      storeJob?.cancelAndJoin()
-      storeJob = null
+    MediaEngineHolder.resetForTesting()
+    Shadows.shadowOf(app.mainLooper).idle()
+    val job = storeJob
+    storeJob = null
+    if (job != null) {
+      closeStoreJob(job)
+    }
+  }
+
+  private fun closeStoreJob(job: Job) {
+    job.cancel()
+    val drainDeadline = System.currentTimeMillis() + 500L
+    while (!job.isCompleted && System.currentTimeMillis() < drainDeadline) {
+      Shadows.shadowOf(app.mainLooper).idle()
+      Thread.sleep(5L)
+    }
+    val completed = runBlocking {
+      kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+        job.cancelAndJoin()
+        true
+      }
+    }
+    if (completed != true) {
+      val msg = "StartupActivityRecreationRobolectricTest: DataStore storeJob failed to complete within 3000ms (isActive=${job.isActive}, isCancelled=${job.isCancelled})"
+      System.err.println(msg)
+      throw AssertionError(msg)
     }
   }
 
@@ -127,5 +157,48 @@ class StartupActivityRecreationRobolectricTest {
     assertTrue(composeRule.onAllNodesWithTag("splash_root").fetchSemanticsNodes().isEmpty())
     assertFalse(composeRule.onAllNodesWithTag("welcome_circle_logo").fetchSemanticsNodes().isEmpty())
     secondController.pause().stop().destroy()
+    MediaEngineHolder.resetForTesting()
+  }
+
+  @Test
+  fun `cold_launch_does_not_start_foreground_PlaybackService_until_playback_begins`() {
+    MediaEngineHolder.resetForTesting()
+    val storeFile = File(tempFolder.root, "cold_launch_fgs.preferences_pb")
+    val job = SupervisorJob()
+    storeJob = job
+    val repo = UserPreferencesRepository.createForTesting(
+      appContext = app,
+      dataStore = PreferenceDataStoreFactory.create(
+        scope = CoroutineScope(job + Dispatchers.IO),
+      ) { storeFile },
+    )
+    UserPreferencesRepository.setInstanceForTesting(repo)
+    Shadows.shadowOf(app).clearStartedServices()
+
+    composeRule.mainClock.autoAdvance = false
+    val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+    awaitTag("splash_root")
+    Shadows.shadowOf(app.mainLooper).idle()
+
+    // Cold launch must NOT call startForegroundService(PlaybackService) before user plays audio
+    assertNull(Shadows.shadowOf(app).nextStartedService)
+
+    val track = AudioTrack(
+      id = "cold-boot-track-1",
+      uri = "content://media/external/audio/media/900",
+      title = "Launch Safe Track",
+      artist = "Sonva",
+      album = "Boot",
+      durationMs = 120_000L,
+    )
+    MediaEngineHolder.loadQueue(listOf(track), QueueSource.ALL_SONGS, 0, autoPlay = true)
+    Shadows.shadowOf(app.mainLooper).idle()
+
+    val startedService = Shadows.shadowOf(app).nextStartedService
+    assertNotNull(startedService)
+    assertEquals(PlaybackService::class.java.name, startedService!!.component?.className)
+
+    controller.pause().stop().destroy()
+    MediaEngineHolder.resetForTesting()
   }
 }

@@ -49,6 +49,8 @@ class VideoOrderCoordinator(
   private val _optimisticOrderKeys = MutableStateFlow<List<String>?>(null)
   val optimisticOrderKeys: StateFlow<List<String>?> = _optimisticOrderKeys.asStateFlow()
 
+  private val stateLock = Any()
+
   @Volatile
   private var latestObservedSavedOrder: List<String> = emptyList()
 
@@ -61,13 +63,13 @@ class VideoOrderCoordinator(
   @Volatile
   private var interactionSeq: Long = 0L
 
-  private fun nextSeq(): Long {
+  private fun nextSeqLocked(): Long {
     val next = interactionSeq + 1L
     interactionSeq = next
     return next
   }
 
-  private fun restoreOptimisticToConfirmedSaved() {
+  private fun restoreOptimisticToConfirmedSavedLocked() {
     _optimisticOrderKeys.value =
       if (lastConfirmedSavedOrder.isNotEmpty() && lastConfirmedSavedOrder != latestObservedSavedOrder) {
         lastConfirmedSavedOrder
@@ -77,14 +79,16 @@ class VideoOrderCoordinator(
   }
 
   fun onSavedOrderObserved(savedOrder: List<String>) {
-    latestObservedSavedOrder = savedOrder
-    if (activeSavesCount == 0) {
-      val currentOptimistic = _optimisticOrderKeys.value
-      if (currentOptimistic == null) {
-        lastConfirmedSavedOrder = savedOrder
-      } else if (currentOptimistic == savedOrder) {
-        lastConfirmedSavedOrder = savedOrder
-        _optimisticOrderKeys.value = null
+    synchronized(stateLock) {
+      latestObservedSavedOrder = savedOrder
+      if (activeSavesCount == 0) {
+        val currentOptimistic = _optimisticOrderKeys.value
+        if (currentOptimistic == null) {
+          lastConfirmedSavedOrder = savedOrder
+        } else if (currentOptimistic == savedOrder) {
+          lastConfirmedSavedOrder = savedOrder
+          _optimisticOrderKeys.value = null
+        }
       }
     }
   }
@@ -121,8 +125,10 @@ class VideoOrderCoordinator(
     selectionMode: Boolean,
   ): List<String>? {
     if (sortSpec.field != VideoSortField.MANUAL_DEFAULT || query.isNotBlank() || selectionMode) {
-      nextSeq()
-      restoreOptimisticToConfirmedSaved()
+      synchronized(stateLock) {
+        nextSeqLocked()
+        restoreOptimisticToConfirmedSavedLocked()
+      }
       return null
     }
     if (fromIndex !in currentDisplayedVideos.indices ||
@@ -137,15 +143,19 @@ class VideoOrderCoordinator(
     if (!isExactVideoKeySet(mutableKeys, allVisibleVideos)) {
       return null
     }
-    nextSeq()
-    _optimisticOrderKeys.value = mutableKeys
+    synchronized(stateLock) {
+      nextSeqLocked()
+      _optimisticOrderKeys.value = mutableKeys
+    }
     return mutableKeys
   }
 
   fun cancelOptimisticOrder() {
-    nextSeq()
-    if (activeSavesCount == 0) {
-      restoreOptimisticToConfirmedSaved()
+    synchronized(stateLock) {
+      nextSeqLocked()
+      if (activeSavesCount == 0) {
+        restoreOptimisticToConfirmedSavedLocked()
+      }
     }
   }
 
@@ -157,43 +167,53 @@ class VideoOrderCoordinator(
     selectionModeProvider: () -> Boolean,
     savedOrderProvider: () -> List<String>,
   ): VideoOrderCommitResult {
-    val mySeq = nextSeq()
+    val mySeq = synchronized(stateLock) { nextSeqLocked() }
     return saveMutex.withLock {
       val videos = videosProvider()
       val sortSpec = sortSpecProvider()
       val query = queryProvider()
       val selectionMode = selectionModeProvider()
       val observedSaved = savedOrderProvider()
-      val currentSaved = if (lastConfirmedSavedOrder.isNotEmpty() && latestObservedSavedOrder != lastConfirmedSavedOrder) {
-        lastConfirmedSavedOrder
-      } else {
-        observedSaved.ifEmpty { lastConfirmedSavedOrder }
+      val currentSaved = synchronized(stateLock) {
+        if (lastConfirmedSavedOrder.isNotEmpty() && latestObservedSavedOrder != lastConfirmedSavedOrder) {
+          lastConfirmedSavedOrder
+        } else {
+          observedSaved.ifEmpty { lastConfirmedSavedOrder }
+        }
       }
       val fallbackEffective = resolveOrderedVideoKeys(videos, currentSaved)
 
       if (sortSpec.field != VideoSortField.MANUAL_DEFAULT) {
-        if (mySeq == interactionSeq) restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) restoreOptimisticToConfirmedSavedLocked()
+        }
         return@withLock VideoOrderCommitResult.Rejected(
           reason = VideoOrderRejectReason.NOT_MANUAL_SORT,
           finalOrderedKeys = fallbackEffective,
         )
       }
       if (query.isNotBlank()) {
-        if (mySeq == interactionSeq) restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) restoreOptimisticToConfirmedSavedLocked()
+        }
         return@withLock VideoOrderCommitResult.Rejected(
           reason = VideoOrderRejectReason.SEARCH_ACTIVE,
           finalOrderedKeys = fallbackEffective,
         )
       }
       if (selectionMode) {
-        if (mySeq == interactionSeq) restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) restoreOptimisticToConfirmedSavedLocked()
+        }
         return@withLock VideoOrderCommitResult.Rejected(
           reason = VideoOrderRejectReason.SELECTION_ACTIVE,
           finalOrderedKeys = fallbackEffective,
         )
       }
       if (!isExactVideoKeySet(finalOrderedKeys, videos)) {
-        if (mySeq == interactionSeq) restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) restoreOptimisticToConfirmedSavedLocked()
+        }
         return@withLock VideoOrderCommitResult.Rejected(
           reason = VideoOrderRejectReason.INVALID_VIDEO_SET,
           finalOrderedKeys = fallbackEffective,
@@ -202,24 +222,32 @@ class VideoOrderCoordinator(
 
       val committedTarget = finalOrderedKeys.toList()
       if (committedTarget == fallbackEffective && lastConfirmedSavedOrder == committedTarget) {
-        if (mySeq == interactionSeq) restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) restoreOptimisticToConfirmedSavedLocked()
+        }
         return@withLock VideoOrderCommitResult.Rejected(
           reason = VideoOrderRejectReason.NO_OP,
           finalOrderedKeys = committedTarget,
         )
       }
 
-      activeSavesCount++
-      if (mySeq == interactionSeq) {
-        _optimisticOrderKeys.value = committedTarget
+      synchronized(stateLock) {
+        activeSavesCount++
+        if (mySeq == interactionSeq) {
+          _optimisticOrderKeys.value = committedTarget
+        }
       }
       try {
         persistOrder(committedTarget)
-        lastConfirmedSavedOrder = committedTarget
+        synchronized(stateLock) {
+          lastConfirmedSavedOrder = committedTarget
+        }
         VideoOrderCommitResult.Saved(finalOrderedKeys = committedTarget)
       } catch (t: Throwable) {
-        if (mySeq == interactionSeq) {
-          restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) {
+            restoreOptimisticToConfirmedSavedLocked()
+          }
         }
         val reverted = resolveOrderedVideoKeys(videosProvider(), lastConfirmedSavedOrder)
         VideoOrderCommitResult.Failed(
@@ -227,7 +255,9 @@ class VideoOrderCoordinator(
           error = t,
         )
       } finally {
-        activeSavesCount = (activeSavesCount - 1).coerceAtLeast(0)
+        synchronized(stateLock) {
+          activeSavesCount = (activeSavesCount - 1).coerceAtLeast(0)
+        }
       }
     }
   }
@@ -239,75 +269,112 @@ class VideoOrderCoordinator(
       sortSpec: VideoSortSpec,
       savedManualOrder: List<String>,
     ): List<VideoItem> {
-      val clean = query.trim().lowercase()
+      val clean = query.trim()
       val filtered = if (clean.isEmpty()) {
         videos
       } else {
         videos.filter {
-          it.displayTitle.lowercase().contains(clean) ||
-            it.bucketName.lowercase().contains(clean) ||
-            it.displayName.lowercase().contains(clean)
+          it.displayTitle.contains(clean, ignoreCase = true) ||
+            it.bucketName.contains(clean, ignoreCase = true) ||
+            it.displayName.contains(clean, ignoreCase = true)
+        }
+      }
+      val n = filtered.size
+      if (n <= 1) return filtered
+
+      if (sortSpec.field == VideoSortField.MANUAL_DEFAULT) {
+        if (savedManualOrder.isEmpty()) return filtered
+        val rank = HashMap<String, Int>(savedManualOrder.size * 2)
+        for (idx in savedManualOrder.indices) {
+          rank.putIfAbsent(savedManualOrder[idx], idx)
+        }
+        val ranks = IntArray(n)
+        var alreadyStrictlyRanked = true
+        var prevRank = -1
+        for (i in 0 until n) {
+          val r = rank[filtered[i].identityKey] ?: Int.MAX_VALUE
+          ranks[i] = r
+          if (r == Int.MAX_VALUE || r <= prevRank) {
+            alreadyStrictlyRanked = false
+          }
+          prevRank = r
+        }
+        if (alreadyStrictlyRanked) return filtered
+
+        val titleLower = Array(n) { i -> filtered[i].displayTitle.lowercase() }
+        val indices = Array(n) { it }
+        java.util.Arrays.sort(indices) { a, b ->
+          val rc = ranks[a].compareTo(ranks[b])
+          if (rc != 0) return@sort rc
+          val va = filtered[a]
+          val vb = filtered[b]
+          val dc = vb.dateAddedSec.compareTo(va.dateAddedSec)
+          if (dc != 0) return@sort dc
+          val tc = titleLower[a].compareTo(titleLower[b])
+          if (tc != 0) return@sort tc
+          va.identityKey.compareTo(vb.identityKey)
+        }
+        return ArrayList<VideoItem>(n).apply {
+          for (i in indices) add(filtered[i])
         }
       }
 
-      return when (sortSpec.field) {
-        VideoSortField.MANUAL_DEFAULT -> {
-          if (savedManualOrder.isEmpty()) {
-            filtered
-          } else {
-            val rank = savedManualOrder.withIndex().associate { it.value to it.index }
-            filtered.sortedWith(
-              compareBy<VideoItem> { rank[it.identityKey] ?: Int.MAX_VALUE }
-                .thenByDescending { it.dateAddedSec }
-                .thenBy { it.displayTitle.lowercase() }
-                .thenBy { it.identityKey }
-            )
+      val titleLower = Array(n) { i -> filtered[i].displayTitle.lowercase() }
+      val descending = sortSpec.direction == SortDirection.DESCENDING
+      val indices = Array(n) { it }
+      java.util.Arrays.sort(indices) { a, b ->
+        val va = filtered[a]
+        val vb = filtered[b]
+        when (sortSpec.field) {
+          VideoSortField.DATE_ADDED -> {
+            val primary = if (descending) {
+              vb.dateAddedSec.compareTo(va.dateAddedSec)
+            } else {
+              va.dateAddedSec.compareTo(vb.dateAddedSec)
+            }
+            if (primary != 0) return@sort primary
+            val tc = titleLower[a].compareTo(titleLower[b])
+            if (tc != 0) return@sort tc
+            va.identityKey.compareTo(vb.identityKey)
           }
-        }
-        VideoSortField.DATE_ADDED -> {
-          val cmp = if (sortSpec.direction == SortDirection.DESCENDING) {
-            compareByDescending<VideoItem> { it.dateAddedSec }
-          } else {
-            compareBy<VideoItem> { it.dateAddedSec }
+          VideoSortField.TITLE -> {
+            val primary = if (descending) {
+              titleLower[b].compareTo(titleLower[a])
+            } else {
+              titleLower[a].compareTo(titleLower[b])
+            }
+            if (primary != 0) return@sort primary
+            val dc = vb.dateAddedSec.compareTo(va.dateAddedSec)
+            if (dc != 0) return@sort dc
+            va.identityKey.compareTo(vb.identityKey)
           }
-          filtered.sortedWith(
-            cmp.thenBy { it.displayTitle.lowercase() }
-              .thenBy { it.identityKey }
-          )
-        }
-        VideoSortField.TITLE -> {
-          val cmp = if (sortSpec.direction == SortDirection.DESCENDING) {
-            compareByDescending<VideoItem> { it.displayTitle.lowercase() }
-          } else {
-            compareBy<VideoItem> { it.displayTitle.lowercase() }
+          VideoSortField.DURATION -> {
+            val primary = if (descending) {
+              vb.durationMs.compareTo(va.durationMs)
+            } else {
+              va.durationMs.compareTo(vb.durationMs)
+            }
+            if (primary != 0) return@sort primary
+            val tc = titleLower[a].compareTo(titleLower[b])
+            if (tc != 0) return@sort tc
+            va.identityKey.compareTo(vb.identityKey)
           }
-          filtered.sortedWith(
-            cmp.thenByDescending { it.dateAddedSec }
-              .thenBy { it.identityKey }
-          )
-        }
-        VideoSortField.DURATION -> {
-          val cmp = if (sortSpec.direction == SortDirection.DESCENDING) {
-            compareByDescending<VideoItem> { it.durationMs }
-          } else {
-            compareBy<VideoItem> { it.durationMs }
+          VideoSortField.SIZE -> {
+            val primary = if (descending) {
+              vb.sizeBytes.compareTo(va.sizeBytes)
+            } else {
+              va.sizeBytes.compareTo(vb.sizeBytes)
+            }
+            if (primary != 0) return@sort primary
+            val tc = titleLower[a].compareTo(titleLower[b])
+            if (tc != 0) return@sort tc
+            va.identityKey.compareTo(vb.identityKey)
           }
-          filtered.sortedWith(
-            cmp.thenBy { it.displayTitle.lowercase() }
-              .thenBy { it.identityKey }
-          )
+          VideoSortField.MANUAL_DEFAULT -> 0
         }
-        VideoSortField.SIZE -> {
-          val cmp = if (sortSpec.direction == SortDirection.DESCENDING) {
-            compareByDescending<VideoItem> { it.sizeBytes }
-          } else {
-            compareBy<VideoItem> { it.sizeBytes }
-          }
-          filtered.sortedWith(
-            cmp.thenBy { it.displayTitle.lowercase() }
-              .thenBy { it.identityKey }
-          )
-        }
+      }
+      return ArrayList<VideoItem>(n).apply {
+        for (i in indices) add(filtered[i])
       }
     }
 

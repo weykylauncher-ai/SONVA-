@@ -79,6 +79,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +88,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -98,6 +100,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -208,6 +212,13 @@ fun MusicPlayerScreen(
   onStartSleepTimerMinutes: (Int) -> Unit = {},
   onSetSleepTimerEndOfTrack: (Boolean) -> Unit = {},
   onCancelSleepTimer: () -> Unit = {},
+  morphProgress: Float = 1f,
+  isMorphControlled: Boolean = false,
+  onMorphDragStart: () -> Unit = {},
+  onMorphDragDelta: (Float) -> Unit = {},
+  onMorphDragEnd: () -> Unit = {},
+  onMorphDragCancel: () -> Unit = {},
+  onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
   val track = playbackState.currentTrack
   val strings = LocalSonvaStrings.current
@@ -541,12 +552,15 @@ fun MusicPlayerScreen(
     }
   }
 
-  val activeLyricPair = remember(lyricsState.lines, playbackState.positionMs) {
+  val activeLyricPair = remember(lyricsState.lines, playbackState.positionMs, lyricsState.syncOffsetMs) {
     val lines = lyricsState.lines
     if (lines.isEmpty()) {
       null to null
     } else {
-      val idx = LyricsParser.findActiveLineIndex(lines, playbackState.positionMs)
+      val idx = LyricsParser.findActiveLineIndex(
+        lines,
+        (playbackState.positionMs + lyricsState.syncOffsetMs).coerceAtLeast(0L),
+      )
       if (idx in lines.indices) {
         lines[idx].text to lines.getOrNull(idx + 1)?.text
       } else {
@@ -557,6 +571,8 @@ fun MusicPlayerScreen(
 
   val density = LocalDensity.current
   val closeThresholdPx = with(density) { 88.dp.toPx() }
+  val topBarSlidePx = with(density) { 14.dp.toPx() }
+  val lowerChromeSlidePx = with(density) { 20.dp.toPx() }
   var dragOffsetY by remember { mutableFloatStateOf(0f) }
   var isDraggingDown by remember { mutableStateOf(false) }
   var closeTriggered by remember { mutableStateOf(false) }
@@ -566,47 +582,90 @@ fun MusicPlayerScreen(
     label = "player_swipe_down_offset",
   )
 
+  val latestMorphProgress by rememberUpdatedState(morphProgress)
+  val effectiveProgress = if (isMorphControlled) morphProgress.coerceIn(0f, 1f) else 1f
+  val backgroundAlpha = if (isMorphControlled) (effectiveProgress / 0.50f).coerceIn(0f, 1f) else 1f
+  val haloReveal = if (isMorphControlled) ((effectiveProgress - 0.55f) / 0.35f).coerceIn(0f, 1f) else 1f
+  val chromeReveal = if (isMorphControlled) ((effectiveProgress - 0.64f) / 0.36f).coerceIn(0f, 1f) else 1f
+  val staticArtworkAlpha = if (isMorphControlled && effectiveProgress < 0.995f) 0f else 1f
+
   // Responsive root container: honors LIGHT, DARK, COLORFUL without hiding AppBackgroundLayer!
   Box(
     modifier = Modifier
       .fillMaxSize()
       .graphicsLayer {
-        translationY = animatedOffsetY
-        alpha = (1f - (animatedOffsetY / 1200f)).coerceIn(0.60f, 1f)
+        if (!isMorphControlled) {
+          translationY = animatedOffsetY
+          alpha = (1f - (animatedOffsetY / 1200f)).coerceIn(0.60f, 1f)
+        }
       }
       .testTag("music_player_root_${glass.themeMode.wireName}")
-      .pointerInput(Unit) {
+      .pointerInput(isMorphControlled) {
+        var draggingMorph = false
         var cumulativeUp = 0f
         detectVerticalDragGestures(
           onDragStart = {
             isDraggingDown = false
+            draggingMorph = false
             cumulativeUp = 0f
           },
           onDragEnd = {
-            isDraggingDown = false
-            if (dragOffsetY >= closeThresholdPx && !closeTriggered) {
-              closeTriggered = true
-              onClose()
+            if (isMorphControlled) {
+              if (draggingMorph) {
+                onMorphDragEnd()
+              }
+              draggingMorph = false
             } else {
-              dragOffsetY = 0f
+              isDraggingDown = false
+              if (dragOffsetY >= closeThresholdPx && !closeTriggered) {
+                closeTriggered = true
+                onClose()
+              } else {
+                dragOffsetY = 0f
+              }
             }
             cumulativeUp = 0f
           },
           onDragCancel = {
-            isDraggingDown = false
-            dragOffsetY = 0f
+            if (isMorphControlled) {
+              if (draggingMorph) {
+                onMorphDragCancel()
+              }
+              draggingMorph = false
+            } else {
+              isDraggingDown = false
+              dragOffsetY = 0f
+            }
             cumulativeUp = 0f
           },
-          onVerticalDrag = { _, dragAmount ->
-            if (dragOffsetY > 0f || dragAmount > 0f) {
-              isDraggingDown = true
-              dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-              cumulativeUp = 0f
-            } else {
-              cumulativeUp += dragAmount
-              if (cumulativeUp < -56f) {
-                showQueueSheet = true
+          onVerticalDrag = { change, dragAmount ->
+            if (isMorphControlled) {
+              if (draggingMorph || dragAmount > 0f || latestMorphProgress < 0.995f) {
+                change.consume()
+                if (!draggingMorph) {
+                  draggingMorph = true
+                  onMorphDragStart()
+                }
+                onMorphDragDelta(dragAmount)
                 cumulativeUp = 0f
+              } else {
+                cumulativeUp += dragAmount
+                if (cumulativeUp < -56f) {
+                  showQueueSheet = true
+                  cumulativeUp = 0f
+                }
+              }
+            } else {
+              if (dragOffsetY > 0f || dragAmount > 0f) {
+                isDraggingDown = true
+                dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
+                cumulativeUp = 0f
+              } else {
+                cumulativeUp += dragAmount
+                if (cumulativeUp < -56f) {
+                  showQueueSheet = true
+                  cumulativeUp = 0f
+                }
               }
             }
           },
@@ -629,51 +688,57 @@ fun MusicPlayerScreen(
       SonvaThemeMode.DARK -> 0.24f
       SonvaThemeMode.COLORFUL -> 0.28f
     }
-    if (artModel != null) {
-      SubcomposeAsyncImage(
-        model = artModel,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier
-          .fillMaxSize()
-          .blur(46.dp)
-          .alpha(artBlurAlpha),
-      )
-    } else if (glass.themeMode != SonvaThemeMode.DARK) {
-      Image(
-        painter = painterResource(R.drawable.sonva_background),
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier
-          .fillMaxSize()
-          .blur(36.dp)
-          .alpha(if (glass.themeMode == SonvaThemeMode.LIGHT) 0.10f else 0.18f),
-      )
-    }
-
-    // Theme-aware atmospheric gradient wash
-    val washColors = when (glass.themeMode) {
-      SonvaThemeMode.LIGHT -> listOf(
-        Color(0xFFF8FAFF).copy(alpha = 0.80f),
-        accent.copy(alpha = 0.06f),
-        Color(0xFFF1F5FB).copy(alpha = 0.90f),
-      )
-      SonvaThemeMode.DARK -> listOf(
-        Color.Black.copy(alpha = 0.72f),
-        Color(0xFF0A0A0D).copy(alpha = 0.84f),
-        Color.Black.copy(alpha = 0.94f),
-      )
-      SonvaThemeMode.COLORFUL -> listOf(
-        accent.copy(alpha = 0.18f),
-        Color(0xFF0B101C).copy(alpha = 0.34f),
-        Color(0xFF070A12).copy(alpha = 0.56f),
-      )
-    }
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(Brush.verticalGradient(washColors)),
-    )
+        .graphicsLayer { alpha = backgroundAlpha },
+    ) {
+      if (artModel != null) {
+        SubcomposeAsyncImage(
+          model = artModel,
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier
+            .fillMaxSize()
+            .blur(46.dp)
+            .alpha(artBlurAlpha),
+        )
+      } else if (glass.themeMode != SonvaThemeMode.DARK) {
+        Image(
+          painter = painterResource(R.drawable.sonva_background),
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier
+            .fillMaxSize()
+            .blur(36.dp)
+            .alpha(if (glass.themeMode == SonvaThemeMode.LIGHT) 0.10f else 0.18f),
+        )
+      }
+
+      // Theme-aware atmospheric gradient wash
+      val washColors = when (glass.themeMode) {
+        SonvaThemeMode.LIGHT -> listOf(
+          Color(0xFFF8FAFF).copy(alpha = 0.80f),
+          accent.copy(alpha = 0.06f),
+          Color(0xFFF1F5FB).copy(alpha = 0.90f),
+        )
+        SonvaThemeMode.DARK -> listOf(
+          Color.Black.copy(alpha = 0.72f),
+          Color(0xFF0A0A0D).copy(alpha = 0.84f),
+          Color.Black.copy(alpha = 0.94f),
+        )
+        SonvaThemeMode.COLORFUL -> listOf(
+          accent.copy(alpha = 0.18f),
+          Color(0xFF0B101C).copy(alpha = 0.34f),
+          Color(0xFF070A12).copy(alpha = 0.56f),
+        )
+      }
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Brush.verticalGradient(washColors)),
+      )
+    }
 
     if (track == null) {
       Column(
@@ -726,17 +791,26 @@ fun MusicPlayerScreen(
               .testTag("player_portrait_layout"),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
-            PlayerTopBar(
-              isFavorite = playbackState.isFavorite,
-              centerBadgeText = activeBadgeText,
-              hasActiveTimerOrSpeed = hasActiveTimerOrSpeed,
-              accent = accent,
-              palette = palette,
-              onClose = onClose,
-              onOpenOptions = { showOptionsSheet = true },
-              onToggleFavorite = onToggleFavorite,
-              onAddToPlaylist = { showAddToPlaylist = true },
-            )
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                  alpha = chromeReveal
+                  translationY = (1f - chromeReveal) * -topBarSlidePx
+                },
+            ) {
+              PlayerTopBar(
+                isFavorite = playbackState.isFavorite,
+                centerBadgeText = activeBadgeText,
+                hasActiveTimerOrSpeed = hasActiveTimerOrSpeed,
+                accent = accent,
+                palette = palette,
+                onClose = onClose,
+                onOpenOptions = { showOptionsSheet = true },
+                onToggleFavorite = onToggleFavorite,
+                onAddToPlaylist = { showAddToPlaylist = true },
+              )
+            }
 
             Spacer(Modifier.weight(0.35f))
 
@@ -757,7 +831,11 @@ fun MusicPlayerScreen(
                 )
               },
             ) {
-              Canvas(modifier = Modifier.size(318.dp)) {
+              Canvas(
+                modifier = Modifier
+                  .size(318.dp)
+                  .graphicsLayer { alpha = haloReveal },
+              ) {
                 drawCircle(
                   brush = Brush.radialGradient(
                     colors = listOf(
@@ -775,9 +853,15 @@ fun MusicPlayerScreen(
                 shadowElevation = if (glass.isLight) 14.dp else 18.dp,
                 modifier = Modifier
                   .size(286.dp)
+                  .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                      onArtworkBoundsChanged?.invoke(coords.boundsInRoot())
+                    }
+                  }
                   .graphicsLayer {
                     translationX = animatedArtX * 0.45f
                     rotationZ = animatedArtX * 0.025f
+                    alpha = staticArtworkAlpha
                   },
               ) {
                 AlbumArtImage(
@@ -790,141 +874,161 @@ fun MusicPlayerScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            Text(
-              text = track.displayTitle,
-              style = MaterialTheme.typography.headlineSmall.copy(textDirection = TextDirection.Content),
-              color = palette.textPrimary,
-              fontWeight = FontWeight.Bold,
-              textAlign = TextAlign.Center,
-              maxLines = 1,
+            Column(
               modifier = Modifier
                 .fillMaxWidth()
-                .basicMarquee(),
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-              text = if (track.album.isNotBlank()) "${track.displayArtist} • ${track.album}" else track.displayArtist,
-              style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-              color = palette.textSecondary,
-              textAlign = TextAlign.Center,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-
-            Spacer(Modifier.height(6.dp))
-
-            PlayerInlineSeekRow(
-              positionMs = playbackState.positionMs,
-              durationMs = playbackState.durationMs,
-              accent = accent,
-              palette = palette,
-              onSeekTo = onSeekTo,
-            )
-
-            Spacer(Modifier.height(6.dp))
-
-            // 2-line centered synced lyrics preview directly beneath the slider
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = palette.cardSurface.copy(alpha = if (glass.themeMode == SonvaThemeMode.LIGHT) 0.72f else 0.45f),
-              border = BorderStroke(1.dp, palette.border.copy(alpha = 0.65f)),
-              onClick = { onOpenLyrics(track.id) },
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("player_lyric_preview_pill"),
+                .graphicsLayer {
+                  alpha = chromeReveal
+                  translationY = (1f - chromeReveal) * lowerChromeSlidePx
+                },
+              horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              Text(
+                text = track.displayTitle,
+                style = MaterialTheme.typography.headlineSmall.copy(textDirection = TextDirection.Content),
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .basicMarquee(),
+              )
+              Spacer(Modifier.height(6.dp))
+              Text(
+                text = if (track.album.isNotBlank()) "${track.displayArtist} • ${track.album}" else track.displayArtist,
+                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+
+              Spacer(Modifier.height(6.dp))
+
+              PlayerInlineSeekRow(
+                positionMs = playbackState.positionMs,
+                durationMs = playbackState.durationMs,
+                accent = accent,
+                palette = palette,
+                onSeekTo = onSeekTo,
+              )
+
+              Spacer(Modifier.height(6.dp))
+
+              // 2-line centered synced lyrics preview directly beneath the slider (borderless in portrait)
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .clip(RoundedCornerShape(14.dp))
+                  .clickable(onClick = { onOpenLyrics(track.id) })
+                  .testTag("player_lyric_preview_pill"),
+                contentAlignment = Alignment.Center,
               ) {
-                val firstLine = activeLyricPair.first
-                val secondLine = activeLyricPair.second
-                if (!firstLine.isNullOrBlank()) {
-                  Text(
-                    text = firstLine,
-                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  if (!secondLine.isNullOrBlank()) {
-                    Spacer(Modifier.height(3.dp))
+                Column(
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                  val firstLine = activeLyricPair.first
+                  val secondLine = activeLyricPair.second
+                  if (!firstLine.isNullOrBlank()) {
                     Text(
-                      text = secondLine,
-                      style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                      color = palette.textSecondary,
+                      text = firstLine,
+                      style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                      color = palette.textPrimary,
+                      fontWeight = FontWeight.Medium,
                       textAlign = TextAlign.Center,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
+                    if (!secondLine.isNullOrBlank()) {
+                      Spacer(Modifier.height(3.dp))
+                      Text(
+                        text = secondLine,
+                        style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                        color = palette.textSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  } else {
+                    Text(
+                      text = strings.lyrics,
+                      style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                      color = palette.textMuted,
+                      textAlign = TextAlign.Center,
+                    )
                   }
-                } else {
-                  Text(
-                    text = strings.lyrics,
-                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                    color = palette.textMuted,
-                    textAlign = TextAlign.Center,
-                  )
                 }
               }
             }
 
             Spacer(Modifier.weight(0.55f))
 
-            PlayerTransportControls(
-              playing = playbackState.playing,
-              shuffleMode = playbackState.shuffleMode,
-              repeatMode = playbackState.repeatMode,
-              accent = accent,
-              palette = palette,
-              onToggleShuffle = onToggleShuffle,
-              onPrevious = onPrevious,
-              onPlayPause = onPlayPause,
-              onNext = onNext,
-              onCycleRepeat = onCycleRepeat,
-            )
-
-            Spacer(Modifier.height(14.dp))
-
-            // Clean 3-icon Bottom Dock Card (Queue | Equalizer | Audio Cutter)
-            Surface(
-              shape = RoundedCornerShape(20.dp),
-              color = palette.cardSurface,
-              border = BorderStroke(1.dp, palette.border),
+            Column(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 6.dp),
+                .graphicsLayer {
+                  alpha = chromeReveal
+                  translationY = (1f - chromeReveal) * lowerChromeSlidePx
+                },
+              horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Row(
+              PlayerTransportControls(
+                playing = playbackState.playing,
+                shuffleMode = playbackState.shuffleMode,
+                repeatMode = playbackState.repeatMode,
+                accent = accent,
+                palette = palette,
+                onToggleShuffle = onToggleShuffle,
+                onPrevious = onPrevious,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                onCycleRepeat = onCycleRepeat,
+              )
+
+              Spacer(Modifier.height(14.dp))
+
+              // Clean 3-icon Bottom Dock Card (Queue | Equalizer | Audio Cutter)
+              Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = palette.cardSurface,
+                border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+                  .padding(bottom = 6.dp),
               ) {
-                DockIcon(
-                  icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                  cd = stringResource(R.string.cd_queue),
-                  tag = "player_queue_button",
-                  tint = palette.textSecondary,
-                  onClick = { showQueueSheet = true },
-                )
-                DockIcon(
-                  icon = Icons.Rounded.GraphicEq,
-                  cd = stringResource(R.string.cd_equalizer),
-                  tag = "player_eq_button",
-                  tint = accent,
-                  onClick = onOpenEqualizer,
-                )
-                DockIcon(
-                  icon = Icons.Rounded.ContentCut,
-                  cd = stringResource(R.string.cd_cutter),
-                  tag = "player_cutter_button",
-                  tint = palette.textSecondary,
-                  onClick = { onOpenCutter(track.id) },
-                )
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                  horizontalArrangement = Arrangement.SpaceEvenly,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  DockIcon(
+                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                    cd = stringResource(R.string.cd_queue),
+                    tag = "player_queue_button",
+                    tint = palette.textSecondary,
+                    onClick = { showQueueSheet = true },
+                  )
+                  DockIcon(
+                    icon = Icons.Rounded.GraphicEq,
+                    cd = stringResource(R.string.cd_equalizer),
+                    tag = "player_eq_button",
+                    tint = accent,
+                    onClick = onOpenEqualizer,
+                  )
+                  DockIcon(
+                    icon = Icons.Rounded.ContentCut,
+                    cd = stringResource(R.string.cd_cutter),
+                    tag = "player_cutter_button",
+                    tint = palette.textSecondary,
+                    onClick = { onOpenCutter(track.id) },
+                  )
+                }
               }
             }
           }
@@ -933,9 +1037,12 @@ fun MusicPlayerScreen(
         // LANDSCAPE 3-COLUMN PLAYER (theme-adaptive across LIGHT / DARK / COLORFUL)
         val queueListState = rememberLazyListState()
         val lyricsListState = rememberLazyListState()
-        val activeLyricIdx = remember(lyricsState.lines, playbackState.positionMs) {
+        val activeLyricIdx = remember(lyricsState.lines, playbackState.positionMs, lyricsState.syncOffsetMs) {
           if (lyricsState.lines.isEmpty()) -1
-          else LyricsParser.findActiveLineIndex(lyricsState.lines, playbackState.positionMs)
+          else LyricsParser.findActiveLineIndex(
+            lyricsState.lines,
+            (playbackState.positionMs + lyricsState.syncOffsetMs).coerceAtLeast(0L),
+          )
         }
 
         LaunchedEffect(playbackState.currentIndex, playbackState.queue.size) {
@@ -958,6 +1065,7 @@ fun MusicPlayerScreen(
           Column(
             modifier = Modifier
               .fillMaxSize()
+              .graphicsLayer { alpha = chromeReveal }
               .testTag("player_landscape_layout"),
           ) {
             Row(

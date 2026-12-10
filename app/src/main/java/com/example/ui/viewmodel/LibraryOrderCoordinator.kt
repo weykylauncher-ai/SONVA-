@@ -45,6 +45,8 @@ class LibraryOrderCoordinator(
   private val _optimisticOrderIds = MutableStateFlow<List<String>?>(null)
   val optimisticOrderIds: StateFlow<List<String>?> = _optimisticOrderIds.asStateFlow()
 
+  private val stateLock = Any()
+
   @Volatile
   private var latestObservedSavedOrder: List<String> = emptyList()
 
@@ -57,13 +59,13 @@ class LibraryOrderCoordinator(
   @Volatile
   private var interactionSeq: Long = 0L
 
-  private fun nextSeq(): Long {
+  private fun nextSeqLocked(): Long {
     val next = interactionSeq + 1L
     interactionSeq = next
     return next
   }
 
-  private fun restoreOptimisticToConfirmedSaved() {
+  private fun restoreOptimisticToConfirmedSavedLocked() {
     _optimisticOrderIds.value =
       if (lastConfirmedSavedOrder.isNotEmpty() && lastConfirmedSavedOrder != latestObservedSavedOrder) {
         lastConfirmedSavedOrder
@@ -73,14 +75,16 @@ class LibraryOrderCoordinator(
   }
 
   fun onSavedOrderObserved(savedOrder: List<String>) {
-    latestObservedSavedOrder = savedOrder
-    if (activeSavesCount == 0) {
-      val currentOptimistic = _optimisticOrderIds.value
-      if (currentOptimistic == null) {
-        lastConfirmedSavedOrder = savedOrder
-      } else if (currentOptimistic == savedOrder) {
-        lastConfirmedSavedOrder = savedOrder
-        _optimisticOrderIds.value = null
+    synchronized(stateLock) {
+      latestObservedSavedOrder = savedOrder
+      if (activeSavesCount == 0) {
+        val currentOptimistic = _optimisticOrderIds.value
+        if (currentOptimistic == null) {
+          lastConfirmedSavedOrder = savedOrder
+        } else if (currentOptimistic == savedOrder) {
+          lastConfirmedSavedOrder = savedOrder
+          _optimisticOrderIds.value = null
+        }
       }
     }
   }
@@ -110,15 +114,19 @@ class LibraryOrderCoordinator(
     query: String,
   ): Boolean {
     if (sortOrder != TrackSortOrder.DEFAULT || query.isNotBlank()) {
-      nextSeq()
-      restoreOptimisticToConfirmedSaved()
+      synchronized(stateLock) {
+        nextSeqLocked()
+        restoreOptimisticToConfirmedSavedLocked()
+      }
       return false
     }
     if (!isExactTrackIdSet(orderedIds, tracks)) {
       return false
     }
-    nextSeq()
-    _optimisticOrderIds.value = orderedIds.toList()
+    synchronized(stateLock) {
+      nextSeqLocked()
+      _optimisticOrderIds.value = orderedIds.toList()
+    }
     return true
   }
 
@@ -131,8 +139,10 @@ class LibraryOrderCoordinator(
     query: String,
   ): List<String>? {
     if (sortOrder != TrackSortOrder.DEFAULT || query.isNotBlank()) {
-      nextSeq()
-      restoreOptimisticToConfirmedSaved()
+      synchronized(stateLock) {
+        nextSeqLocked()
+        restoreOptimisticToConfirmedSavedLocked()
+      }
       return null
     }
     if (fromIndex !in currentDisplayedTracks.indices ||
@@ -147,15 +157,19 @@ class LibraryOrderCoordinator(
     if (!isExactTrackIdSet(mutableIds, allTracks)) {
       return null
     }
-    nextSeq()
-    _optimisticOrderIds.value = mutableIds
+    synchronized(stateLock) {
+      nextSeqLocked()
+      _optimisticOrderIds.value = mutableIds
+    }
     return mutableIds
   }
 
   fun cancelOptimisticOrder() {
-    nextSeq()
-    if (activeSavesCount == 0) {
-      restoreOptimisticToConfirmedSaved()
+    synchronized(stateLock) {
+      nextSeqLocked()
+      if (activeSavesCount == 0) {
+        restoreOptimisticToConfirmedSavedLocked()
+      }
     }
   }
 
@@ -166,35 +180,43 @@ class LibraryOrderCoordinator(
     queryProvider: () -> String,
     savedOrderProvider: () -> List<String>,
   ): CustomOrderCommitResult {
-    val mySeq = nextSeq()
+    val mySeq = synchronized(stateLock) { nextSeqLocked() }
     return saveMutex.withLock {
       val tracks = tracksProvider()
       val sortOrder = sortOrderProvider()
       val query = queryProvider()
       val observedSaved = savedOrderProvider()
-      val currentSaved = if (lastConfirmedSavedOrder.isNotEmpty() && latestObservedSavedOrder != lastConfirmedSavedOrder) {
-        lastConfirmedSavedOrder
-      } else {
-        observedSaved.ifEmpty { lastConfirmedSavedOrder }
+      val currentSaved = synchronized(stateLock) {
+        if (lastConfirmedSavedOrder.isNotEmpty() && latestObservedSavedOrder != lastConfirmedSavedOrder) {
+          lastConfirmedSavedOrder
+        } else {
+          observedSaved.ifEmpty { lastConfirmedSavedOrder }
+        }
       }
       val fallbackEffective = resolveOrderedTrackIds(tracks, currentSaved)
 
       if (sortOrder != TrackSortOrder.DEFAULT) {
-        if (mySeq == interactionSeq) restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) restoreOptimisticToConfirmedSavedLocked()
+        }
         return@withLock CustomOrderCommitResult.Rejected(
           reason = CustomOrderRejectReason.NOT_DEFAULT_SORT,
           finalOrderedIds = fallbackEffective,
         )
       }
       if (query.isNotBlank()) {
-        if (mySeq == interactionSeq) restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) restoreOptimisticToConfirmedSavedLocked()
+        }
         return@withLock CustomOrderCommitResult.Rejected(
           reason = CustomOrderRejectReason.SEARCH_ACTIVE,
           finalOrderedIds = fallbackEffective,
         )
       }
       if (!isExactTrackIdSet(finalOrderedIds, tracks)) {
-        if (mySeq == interactionSeq) restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) restoreOptimisticToConfirmedSavedLocked()
+        }
         return@withLock CustomOrderCommitResult.Rejected(
           reason = CustomOrderRejectReason.INVALID_TRACK_SET,
           finalOrderedIds = fallbackEffective,
@@ -203,24 +225,32 @@ class LibraryOrderCoordinator(
 
       val committedTarget = finalOrderedIds.toList()
       if (committedTarget == fallbackEffective && lastConfirmedSavedOrder == committedTarget) {
-        if (mySeq == interactionSeq) restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) restoreOptimisticToConfirmedSavedLocked()
+        }
         return@withLock CustomOrderCommitResult.Rejected(
           reason = CustomOrderRejectReason.NO_OP,
           finalOrderedIds = committedTarget,
         )
       }
 
-      activeSavesCount++
-      if (mySeq == interactionSeq) {
-        _optimisticOrderIds.value = committedTarget
+      synchronized(stateLock) {
+        activeSavesCount++
+        if (mySeq == interactionSeq) {
+          _optimisticOrderIds.value = committedTarget
+        }
       }
       try {
         persistOrder(committedTarget)
-        lastConfirmedSavedOrder = committedTarget
+        synchronized(stateLock) {
+          lastConfirmedSavedOrder = committedTarget
+        }
         CustomOrderCommitResult.Saved(finalOrderedIds = committedTarget)
       } catch (t: Throwable) {
-        if (mySeq == interactionSeq) {
-          restoreOptimisticToConfirmedSaved()
+        synchronized(stateLock) {
+          if (mySeq == interactionSeq) {
+            restoreOptimisticToConfirmedSavedLocked()
+          }
         }
         val reverted = resolveOrderedTrackIds(tracksProvider(), lastConfirmedSavedOrder)
         CustomOrderCommitResult.Failed(
@@ -228,7 +258,9 @@ class LibraryOrderCoordinator(
           error = t,
         )
       } finally {
-        activeSavesCount = (activeSavesCount - 1).coerceAtLeast(0)
+        synchronized(stateLock) {
+          activeSavesCount = (activeSavesCount - 1).coerceAtLeast(0)
+        }
       }
     }
   }

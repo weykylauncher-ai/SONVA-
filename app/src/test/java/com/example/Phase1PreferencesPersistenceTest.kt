@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.AudioTrack
@@ -9,6 +10,7 @@ import com.example.data.model.QueueEntry
 import com.example.data.model.QueueEntryOrigin
 import com.example.data.model.QueueSource
 import com.example.data.model.SonvaThemeMode
+import com.example.data.model.VisualizerStyle
 import com.example.data.preferences.MediaPreferences
 import com.example.data.preferences.UserPrefKeys
 import com.example.data.preferences.UserPreferencesRepository
@@ -294,5 +296,45 @@ class Phase1PreferencesPersistenceTest {
     assertEquals(listOf("Workout"), repo.customPlaylistNamesFlow.first())
     assertEquals(mapOf("Workout" to listOf("10", "20")), repo.customPlaylistsMapFlow.first())
     assertEquals(setOf("10"), repo.favoriteIdsFlow.first())
+  }
+
+  @Test
+  fun `default themeMode is DARK when no preference is saved`() = runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val storeFile = tempFolder.newFile("sonva_default_theme.preferences_pb")
+    val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { storeFile }
+    val repo = UserPreferencesRepository.createForTesting(context, dataStore)
+
+    assertEquals(SonvaThemeMode.DARK, repo.themeModeFlow.first())
+    assertEquals(SonvaThemeMode.DARK, SonvaThemeMode.fromWireName(null))
+    assertEquals(SonvaThemeMode.DARK, SonvaThemeMode.fromWireName("unknown_value"))
+  }
+
+  @Test
+  fun `migrates legacy EQ_VISUALIZER_STYLE to CANVAS_VISUALIZER_STYLE and writes new styles away from eq_ keys`() = runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val storeFile = tempFolder.newFile("sonva_visualizer_migration.preferences_pb")
+    val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { storeFile }
+    dataStore.edit { prefs ->
+      prefs[UserPrefKeys.EQ_VISUALIZER_STYLE] = VisualizerStyle.SPECTRUM_BARS.wireName
+    }
+
+    val repo = UserPreferencesRepository.createForTesting(context, dataStore, autoMigrate = false)
+    // Fallback reads legacy value immediately before migration completes
+    assertEquals(VisualizerStyle.SPECTRUM_BARS, repo.visualizerStyleFlow.first())
+
+    // Explicit migration copies into CANVAS_VISUALIZER_STYLE non-destructively
+    repo.ensureMigrated()
+    val migratedRaw = dataStore.data.first()
+    assertEquals(VisualizerStyle.SPECTRUM_BARS.wireName, migratedRaw[UserPrefKeys.CANVAS_VISUALIZER_STYLE])
+    assertEquals(VisualizerStyle.SPECTRUM_BARS, repo.visualizerStyleFlow.first())
+
+    // Saving a new style writes strictly to CANVAS_VISUALIZER_STYLE without altering legacy EQ_VISUALIZER_STYLE
+    repo.saveVisualizerStyle(VisualizerStyle.MIRROR_SYMMETRY)
+    assertEquals(VisualizerStyle.MIRROR_SYMMETRY, repo.visualizerStyleFlow.first())
+    assertEquals(VisualizerStyle.MIRROR_SYMMETRY, repo.equalizerStateFlow.first().visualizerStyle)
+    val updatedRaw = dataStore.data.first()
+    assertEquals(VisualizerStyle.MIRROR_SYMMETRY.wireName, updatedRaw[UserPrefKeys.CANVAS_VISUALIZER_STYLE])
+    assertEquals(VisualizerStyle.SPECTRUM_BARS.wireName, updatedRaw[UserPrefKeys.EQ_VISUALIZER_STYLE])
   }
 }

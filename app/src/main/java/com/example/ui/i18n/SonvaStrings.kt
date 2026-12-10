@@ -120,6 +120,8 @@ data class SonvaStrings(
   val playNow: String,
   val playNext: String,
   val artistRoleLabel: String,
+  val openArtistPage: String,
+  val openPlaylistView: String,
   val songCountLabel: String,
   val playlistItemUnit: String,
   val createPlaylistSubtitle: String,
@@ -317,6 +319,94 @@ data class SonvaStrings(
   val actionUnavailableMsg: String get() = pro.actionUnavailableMsg
   val shareFailedMsg: String get() = pro.shareFailedMsg
   val previewFailedMsg: String get() = pro.previewFailedMsg
+  val videoAudioSubtitlesTitle: String get() = pro.videoAudioSubtitlesTitle
+  val videoAudioTracksLabel: String get() = pro.videoAudioTracksLabel
+  val videoSubtitlesLabel: String get() = pro.videoSubtitlesLabel
+  val videoSubtitlesOff: String get() = pro.videoSubtitlesOff
+  val videoLoadExternalSub: String get() = pro.videoLoadExternalSub
+  val videoNoTracksDetected: String get() = pro.videoNoTracksDetected
+  val videoBackgroundPlayLabel: String get() = pro.videoBackgroundPlayLabel
+  val videoBackgroundPlayOn: String get() = pro.videoBackgroundPlayOn
+  val videoBackgroundPlayOff: String get() = pro.videoBackgroundPlayOff
+  val videoPipLabel: String get() = pro.videoPipLabel
+  val videoProToolsTitle: String get() = pro.videoProToolsTitle
+  val videoAudioBoostLabel: String get() = pro.videoAudioBoostLabel
+  val videoNightModeLabel: String get() = pro.videoNightModeLabel
+  val videoMirrorLabel: String get() = pro.videoMirrorLabel
+  val videoAutoPlayNextLabel: String get() = pro.videoAutoPlayNextLabel
+  val videoAbLoopLabel: String get() = pro.videoAbLoopLabel
+  val videoAbSetA: String get() = pro.videoAbSetA
+  val videoAbSetB: String get() = pro.videoAbSetB
+  val videoAbClear: String get() = pro.videoAbClear
+  val videoMediaInfoLabel: String get() = pro.videoMediaInfoLabel
+  val videoQueueTitle: String get() = pro.videoQueueTitle
+  val videoResetZoom: String get() = pro.videoResetZoom
+  val videoTempBoostLabel: String get() = pro.videoTempBoostLabel
+  val auraSettingsTitle: String get() = pro.auraSettingsTitle
+  val auraSettingsSubtitle: String get() = pro.auraSettingsSubtitle
+  val auraScreenTitle: String get() = pro.auraScreenTitle
+  val auraLearningToggleTitle: String get() = pro.auraLearningToggleTitle
+  val auraLearningToggleSubtitle: String get() = pro.auraLearningToggleSubtitle
+  val auraPrivacyBadgeTitle: String get() = pro.auraPrivacyBadgeTitle
+  val auraPrivacyBadgeBody: String get() = pro.auraPrivacyBadgeBody
+  val auraListeningMinutesFmt: String get() = pro.auraListeningMinutesFmt
+  val auraVideoMinutesFmt: String get() = pro.auraVideoMinutesFmt
+  val auraSessionsCountFmt: String get() = pro.auraSessionsCountFmt
+  val auraCompletedSkipsFmt: String get() = pro.auraCompletedSkipsFmt
+  val auraNoDataYet: String get() = pro.auraNoDataYet
+  val auraTimeProfileTitle: String get() = pro.auraTimeProfileTitle
+  val auraBucketMorning: String get() = pro.auraBucketMorning
+  val auraBucketAfternoon: String get() = pro.auraBucketAfternoon
+  val auraBucketEvening: String get() = pro.auraBucketEvening
+  val auraBucketNight: String get() = pro.auraBucketNight
+  val auraWeekdayLabel: String get() = pro.auraWeekdayLabel
+  val auraWeekendLabel: String get() = pro.auraWeekendLabel
+  val auraPeakTimeFmt: String get() = pro.auraPeakTimeFmt
+  val auraTopArtistsTitle: String get() = pro.auraTopArtistsTitle
+  val auraTopTracksTitle: String get() = pro.auraTopTracksTitle
+  val auraRecentSessionsTitle: String get() = pro.auraRecentSessionsTitle
+  val auraSessionTracksFmt: String get() = pro.auraSessionTracksFmt
+  val auraSuggestionsTitle: String get() = pro.auraSuggestionsTitle
+  val auraPlaylistStripTitle: String get() = pro.auraPlaylistStripTitle
+  val auraTimeMixTitleFmt: String get() = pro.auraTimeMixTitleFmt
+  val auraTimeMixReasonFmt: String get() = pro.auraTimeMixReasonFmt
+  val auraProfileMatchTitleFmt: String get() = pro.auraProfileMatchTitleFmt
+  val auraProfileMatchReasonFmt: String get() = pro.auraProfileMatchReasonFmt
+  val auraArtistFocusTitleFmt: String get() = pro.auraArtistFocusTitleFmt
+  val auraArtistFocusReasonFmt: String get() = pro.auraArtistFocusReasonFmt
+  val auraConfidenceFmt: String get() = pro.auraConfidenceFmt
+  val auraApplyBtn: String get() = pro.auraApplyBtn
+  val auraPlayMixBtn: String get() = pro.auraPlayMixBtn
+  val auraOpenArtistBtn: String get() = pro.auraOpenArtistBtn
+  val auraDismissBtn: String get() = pro.auraDismissBtn
+  val auraSuggestionAppliedMsg: String get() = pro.auraSuggestionAppliedMsg
+  val auraResetTitle: String get() = pro.auraResetTitle
+  val auraResetSubtitle: String get() = pro.auraResetSubtitle
+  val auraResetBtn: String get() = pro.auraResetBtn
+  val auraResetConfirmTitle: String get() = pro.auraResetConfirmTitle
+  val auraResetConfirmBody: String get() = pro.auraResetConfirmBody
+  val auraResetSuccessMsg: String get() = pro.auraResetSuccessMsg
+  val notifAudioChannelName: String get() = pro.notifAudioChannelName
+  val notifAudioChannelDesc: String get() = pro.notifAudioChannelDesc
+  val notifAudioStandbyStatus: String get() = pro.notifAudioStandbyStatus
+  val notifPlaybackStatusPaused: String get() = pro.notifPlaybackStatusPaused
+  val notifPlaybackStatusBuffering: String get() = pro.notifPlaybackStatusBuffering
+  val notifActionPlay: String get() = pro.notifActionPlay
+  val notifActionPause: String get() = pro.notifActionPause
+  val notifActionNext: String get() = pro.notifActionNext
+  val notifActionPrevious: String get() = pro.notifActionPrevious
+  val notifEchoChannelName: String get() = pro.notifEchoChannelName
+  val notifEchoChannelNameWithToneFmt: String get() = pro.notifEchoChannelNameWithToneFmt
+  val notifEchoChannelDesc: String get() = pro.notifEchoChannelDesc
+  val notifEchoSilentChannelName: String get() = pro.notifEchoSilentChannelName
+  val notifEchoSilentChannelDesc: String get() = pro.notifEchoSilentChannelDesc
+  val notifEchoNewTrackLabel: String get() = pro.notifEchoNewTrackLabel
+  val notifEchoNewTracksTwoTitle: String get() = pro.notifEchoNewTracksTwoTitle
+  val notifEchoNewTracksTitleFmt: String get() = pro.notifEchoNewTracksTitleFmt
+  val notifEchoNewTracksMoreFmt: String get() = pro.notifEchoNewTracksMoreFmt
+  val notifEchoTrackAndMoreFmt: String get() = pro.notifEchoTrackAndMoreFmt
+  val notifUnknownTrack: String get() = pro.notifUnknownTrack
+  val notifUnknownArtist: String get() = pro.notifUnknownArtist
 }
 
 @Immutable
@@ -398,6 +488,94 @@ data class SonvaProStrings(
   val actionUnavailableMsg: String,
   val shareFailedMsg: String,
   val previewFailedMsg: String,
+  val videoAudioSubtitlesTitle: String,
+  val videoAudioTracksLabel: String,
+  val videoSubtitlesLabel: String,
+  val videoSubtitlesOff: String,
+  val videoLoadExternalSub: String,
+  val videoNoTracksDetected: String,
+  val videoBackgroundPlayLabel: String,
+  val videoBackgroundPlayOn: String,
+  val videoBackgroundPlayOff: String,
+  val videoPipLabel: String,
+  val videoProToolsTitle: String,
+  val videoAudioBoostLabel: String,
+  val videoNightModeLabel: String,
+  val videoMirrorLabel: String,
+  val videoAutoPlayNextLabel: String,
+  val videoAbLoopLabel: String,
+  val videoAbSetA: String,
+  val videoAbSetB: String,
+  val videoAbClear: String,
+  val videoMediaInfoLabel: String,
+  val videoQueueTitle: String,
+  val videoResetZoom: String,
+  val videoTempBoostLabel: String,
+  val auraSettingsTitle: String,
+  val auraSettingsSubtitle: String,
+  val auraScreenTitle: String,
+  val auraLearningToggleTitle: String,
+  val auraLearningToggleSubtitle: String,
+  val auraPrivacyBadgeTitle: String,
+  val auraPrivacyBadgeBody: String,
+  val auraListeningMinutesFmt: String,
+  val auraVideoMinutesFmt: String,
+  val auraSessionsCountFmt: String,
+  val auraCompletedSkipsFmt: String,
+  val auraNoDataYet: String,
+  val auraTimeProfileTitle: String,
+  val auraBucketMorning: String,
+  val auraBucketAfternoon: String,
+  val auraBucketEvening: String,
+  val auraBucketNight: String,
+  val auraWeekdayLabel: String,
+  val auraWeekendLabel: String,
+  val auraPeakTimeFmt: String,
+  val auraTopArtistsTitle: String,
+  val auraTopTracksTitle: String,
+  val auraRecentSessionsTitle: String,
+  val auraSessionTracksFmt: String,
+  val auraSuggestionsTitle: String,
+  val auraPlaylistStripTitle: String,
+  val auraTimeMixTitleFmt: String,
+  val auraTimeMixReasonFmt: String,
+  val auraProfileMatchTitleFmt: String,
+  val auraProfileMatchReasonFmt: String,
+  val auraArtistFocusTitleFmt: String,
+  val auraArtistFocusReasonFmt: String,
+  val auraConfidenceFmt: String,
+  val auraApplyBtn: String,
+  val auraPlayMixBtn: String,
+  val auraOpenArtistBtn: String,
+  val auraDismissBtn: String,
+  val auraSuggestionAppliedMsg: String,
+  val auraResetTitle: String,
+  val auraResetSubtitle: String,
+  val auraResetBtn: String,
+  val auraResetConfirmTitle: String,
+  val auraResetConfirmBody: String,
+  val auraResetSuccessMsg: String,
+  val notifAudioChannelName: String,
+  val notifAudioChannelDesc: String,
+  val notifAudioStandbyStatus: String,
+  val notifPlaybackStatusPaused: String,
+  val notifPlaybackStatusBuffering: String,
+  val notifActionPlay: String,
+  val notifActionPause: String,
+  val notifActionNext: String,
+  val notifActionPrevious: String,
+  val notifEchoChannelName: String,
+  val notifEchoChannelNameWithToneFmt: String,
+  val notifEchoChannelDesc: String,
+  val notifEchoSilentChannelName: String,
+  val notifEchoSilentChannelDesc: String,
+  val notifEchoNewTrackLabel: String,
+  val notifEchoNewTracksTwoTitle: String,
+  val notifEchoNewTracksTitleFmt: String,
+  val notifEchoNewTracksMoreFmt: String,
+  val notifEchoTrackAndMoreFmt: String,
+  val notifUnknownTrack: String,
+  val notifUnknownArtist: String,
 )
 
 val ArabicSonvaStrings = SonvaStrings(
@@ -449,9 +627,9 @@ val ArabicSonvaStrings = SonvaStrings(
   editLyrics = "تعديل الكلمات",
   noLyricsFound = "لم يتم العثور على كلمات محلية لهذا المقطع",
   searchOnlineLyrics = "جلب الكلمات من الإنترنت",
-  searchGoogle = "بحث Google",
-  searchGenius = "بحث Genius",
-  translateLyrics = "ترجمة الكلمات",
+  searchGoogle = "بحث Google (رابط خارجي)",
+  searchGenius = "بحث Genius (رابط خارجي)",
+  translateLyrics = "ترجمة عبر Google (رابط خارجي)",
   trackDetails = "معلومات الأغنية",
   clearLyrics = "حذف الكلمات المخصصة",
   lyricsSavedMsg = "تم حفظ الكلمات بنجاح",
@@ -514,6 +692,8 @@ val ArabicSonvaStrings = SonvaStrings(
   playNow = "تشغيل الآن",
   playNext = "تشغيل بعد الحالي",
   artistRoleLabel = "فنان",
+  openArtistPage = "فتح صفحة الفنان",
+  openPlaylistView = "عرض القائمة",
   songCountLabel = "أغنية",
   playlistItemUnit = "عنصر",
   createPlaylistSubtitle = "أنشئ قائمة جديدة من اختيارك",
@@ -710,6 +890,94 @@ val ArabicSonvaStrings = SonvaStrings(
     actionUnavailableMsg = "تعذر العثور على تطبيق مناسب لفتح هذا الإجراء.",
     shareFailedMsg = "تعذر مشاركة هذا الملف على جهازك.",
     previewFailedMsg = "تعذر تشغيل معاينة هذا المقطع.",
+    videoAudioSubtitlesTitle = "الصوت والترجمة",
+    videoAudioTracksLabel = "مسار الصوت",
+    videoSubtitlesLabel = "الترجمة (CC)",
+    videoSubtitlesOff = "إيقاف الترجمة",
+    videoLoadExternalSub = "استيراد ملف ترجمة (.srt / .vtt)",
+    videoNoTracksDetected = "المسار الافتراضي فقط",
+    videoBackgroundPlayLabel = "تشغيل في الخلفية",
+    videoBackgroundPlayOn = "تشغيل الصوت بالخلفية مفعّل",
+    videoBackgroundPlayOff = "تم إيقاف التشغيل بالخلفية",
+    videoPipLabel = "صورة داخل صورة",
+    videoProToolsTitle = "أدوات المشغل الاحترافية",
+    videoAudioBoostLabel = "تعزيز الصوت",
+    videoNightModeLabel = "الفلتر الليلي لحماية العين",
+    videoMirrorLabel = "عكس أفقي (مرآة)",
+    videoAutoPlayNextLabel = "تشغيل الفيديو التالي تلقائياً",
+    videoAbLoopLabel = "تكرار مقطع A-B",
+    videoAbSetA = "تحديد A",
+    videoAbSetB = "تحديد B",
+    videoAbClear = "مسح",
+    videoMediaInfoLabel = "معلومات الملف والتشغيل",
+    videoQueueTitle = "قائمة الفيديوهات",
+    videoResetZoom = "إعادة التكبير",
+    videoTempBoostLabel = "سرعة 2x",
+    auraSettingsTitle = "سونفا أورا (الذكاء المحلي)",
+    auraSettingsSubtitle = "ملف الاستماع، أوقات الذروة، والاقتراحات التكيفية على الجهاز",
+    auraScreenTitle = "ملف سونفا أورا",
+    auraLearningToggleTitle = "التعلّم التكيّفي المحلي",
+    auraLearningToggleSubtitle = "تحليل أنماط الاستماع على جهازك فقط — أوقفه في أي وقت",
+    auraPrivacyBadgeTitle = "100% على الجهاز وخصوصية تامة",
+    auraPrivacyBadgeBody = "لا يغادر أي سجل استماع جهازك. الخزنة المخفية مستثناة تماماً من التعلّم.",
+    auraListeningMinutesFmt = "%d دقيقة صوت",
+    auraVideoMinutesFmt = "%d دقيقة فيديو",
+    auraSessionsCountFmt = "%d جلسة",
+    auraCompletedSkipsFmt = "%d مكتمل • %d تخطي",
+    auraNoDataYet = "استمع إلى بعض المقاطع ليبدأ أورا في بناء إحصائياتك المحلية.",
+    auraTimeProfileTitle = "توزيع الاستماع حسب الوقت",
+    auraBucketMorning = "الصباح",
+    auraBucketAfternoon = "الظهيرة",
+    auraBucketEvening = "المساء",
+    auraBucketNight = "الليل",
+    auraWeekdayLabel = "أيام الأسبوع: %d د",
+    auraWeekendLabel = "عطلة نهاية الأسبوع: %d د",
+    auraPeakTimeFmt = "وقت الذروة المعتاد: %s",
+    auraTopArtistsTitle = "الفنانون الأبرز",
+    auraTopTracksTitle = "المقاطع المتفاعَل معها",
+    auraRecentSessionsTitle = "أحدث الجلسات",
+    auraSessionTracksFmt = "%d مقاطع • %d مكتمل",
+    auraSuggestionsTitle = "اقتراحات أورا المفسَّرة",
+    auraPlaylistStripTitle = "اختيارات أورا لك",
+    auraTimeMixTitleFmt = "مكس %s المقترح",
+    auraTimeMixReasonFmt = "بناءً على %d استماع مكتمل في نفس الفترة (%d٪ ملاءمة)",
+    auraProfileMatchTitleFmt = "ملف الصوت: %s",
+    auraProfileMatchReasonFmt = "استخدمته %d مرات في هذا السياق (%d٪ ملاءمة)",
+    auraArtistFocusTitleFmt = "تركيز على %s",
+    auraArtistFocusReasonFmt = "أكملت %d مقاطع مؤخراً بدون تخطي متكرر (%d٪ ملاءمة)",
+    auraConfidenceFmt = "الملاءمة %d٪",
+    auraApplyBtn = "تطبيق",
+    auraPlayMixBtn = "تشغيل المكس",
+    auraOpenArtistBtn = "فتح الفنان",
+    auraDismissBtn = "تجاهل",
+    auraSuggestionAppliedMsg = "تم تطبيق اقتراح أورا بناءً على اختيارك",
+    auraResetTitle = "مسح كافة بيانات أورا",
+    auraResetSubtitle = "حذف سجل الجلسات والتفضيلات المتعلَّمة من هذا الجهاز فوراً",
+    auraResetBtn = "مسح البيانات",
+    auraResetConfirmTitle = "مسح ملف أورا بالكامل؟",
+    auraResetConfirmBody = "سيؤدي هذا إلى حذف كل إحصائيات الاستماع والاقتراحات المتعلمة محلياً. لن تتأثر أغاني مكتبتك أو مفضلتك.",
+    auraResetSuccessMsg = "تم مسح جميع بيانات أورا بنجاح",
+    notifAudioChannelName = "تشغيل الصوتيات",
+    notifAudioChannelDesc = "عناصر تحكم تشغيل الصوتيات في الخلفية لـ سونفا",
+    notifAudioStandbyStatus = "جاهز لتشغيل الصوتيات",
+    notifPlaybackStatusPaused = "متوقف مؤقتاً",
+    notifPlaybackStatusBuffering = "جاري التحميل...",
+    notifActionPlay = "تشغيل",
+    notifActionPause = "إيقاف مؤقت",
+    notifActionNext = "التالي",
+    notifActionPrevious = "السابق",
+    notifEchoChannelName = "تنبيهات الأغاني الجديدة",
+    notifEchoChannelNameWithToneFmt = "تنبيهات الأغاني الجديدة • %s",
+    notifEchoChannelDesc = "إشعارات صوتية عند اكتشاف مقاطع جديدة في مكتبة سونفا",
+    notifEchoSilentChannelName = "تنبيهات الأغاني الجديدة (صامت)",
+    notifEchoSilentChannelDesc = "إشعارات صامتة عند اكتشاف مقاطع جديدة في مكتبة سونفا",
+    notifEchoNewTrackLabel = "تمت إضافة مقطع جديد",
+    notifEchoNewTracksTwoTitle = "تمت إضافة مقطعين جديدين",
+    notifEchoNewTracksTitleFmt = "تمت إضافة %d مقاطع جديدة",
+    notifEchoNewTracksMoreFmt = "تمت إضافة %d مقطعاً جديداً",
+    notifEchoTrackAndMoreFmt = "%s ومقاطع أخرى",
+    notifUnknownTrack = "مقطع غير معروف",
+    notifUnknownArtist = "فنان غير معروف",
   ),
 )
 
@@ -762,9 +1030,9 @@ val EnglishSonvaStrings = SonvaStrings(
   editLyrics = "Edit Lyrics",
   noLyricsFound = "No local lyrics found for this track",
   searchOnlineLyrics = "Fetch Online Lyrics",
-  searchGoogle = "Search Google",
-  searchGenius = "Search Genius",
-  translateLyrics = "Translate",
+  searchGoogle = "Search Google (External)",
+  searchGenius = "Search Genius (External)",
+  translateLyrics = "Translate via Google (External)",
   trackDetails = "Track Info",
   clearLyrics = "Delete Custom Lyrics",
   lyricsSavedMsg = "Custom lyrics saved",
@@ -827,6 +1095,8 @@ val EnglishSonvaStrings = SonvaStrings(
   playNow = "Play Now",
   playNext = "Play Next",
   artistRoleLabel = "Artist",
+  openArtistPage = "Open Artist",
+  openPlaylistView = "View Playlist",
   songCountLabel = "songs",
   playlistItemUnit = "items",
   createPlaylistSubtitle = "Create a custom playlist of your choice",
@@ -1023,6 +1293,94 @@ val EnglishSonvaStrings = SonvaStrings(
     actionUnavailableMsg = "No supported app was found to open this action.",
     shareFailedMsg = "Unable to share this file.",
     previewFailedMsg = "Unable to preview this audio clip.",
+    videoAudioSubtitlesTitle = "Audio & Subtitles",
+    videoAudioTracksLabel = "Audio Track",
+    videoSubtitlesLabel = "Subtitles (CC)",
+    videoSubtitlesOff = "Subtitles Off",
+    videoLoadExternalSub = "Load External Subtitle (.srt / .vtt)",
+    videoNoTracksDetected = "Default stream only",
+    videoBackgroundPlayLabel = "Background Audio Play",
+    videoBackgroundPlayOn = "Background audio play ON",
+    videoBackgroundPlayOff = "Background audio play OFF",
+    videoPipLabel = "Picture-in-Picture",
+    videoProToolsTitle = "Pro Video Tools",
+    videoAudioBoostLabel = "Volume Boost",
+    videoNightModeLabel = "Night Eye-Care Filter",
+    videoMirrorLabel = "Mirror Horizontal Flip",
+    videoAutoPlayNextLabel = "Auto-Play Next Video",
+    videoAbLoopLabel = "A-B Repeat Loop",
+    videoAbSetA = "Set A",
+    videoAbSetB = "Set B",
+    videoAbClear = "Clear",
+    videoMediaInfoLabel = "Media Information",
+    videoQueueTitle = "Video Playlist",
+    videoResetZoom = "Reset Zoom",
+    videoTempBoostLabel = "2x Speed",
+    auraSettingsTitle = "SONVA Aura (Local Intelligence)",
+    auraSettingsSubtitle = "Listening insights, time patterns & explainable suggestions",
+    auraScreenTitle = "SONVA Aura Profile",
+    auraLearningToggleTitle = "On-Device Adaptive Learning",
+    auraLearningToggleSubtitle = "Analyze playback patterns locally — pause any time",
+    auraPrivacyBadgeTitle = "100% On-Device & Vault-Blind",
+    auraPrivacyBadgeBody = "Your listening habits never leave this device. Hidden Vault activity is strictly excluded.",
+    auraListeningMinutesFmt = "%d min audio",
+    auraVideoMinutesFmt = "%d min video",
+    auraSessionsCountFmt = "%d sessions",
+    auraCompletedSkipsFmt = "%d completed • %d skipped",
+    auraNoDataYet = "Play a few tracks to start building your private local listening profile.",
+    auraTimeProfileTitle = "Listening by Time of Day",
+    auraBucketMorning = "Morning",
+    auraBucketAfternoon = "Afternoon",
+    auraBucketEvening = "Evening",
+    auraBucketNight = "Night",
+    auraWeekdayLabel = "Weekdays: %d min",
+    auraWeekendLabel = "Weekend: %d min",
+    auraPeakTimeFmt = "Peak listening window: %s",
+    auraTopArtistsTitle = "Top Artists",
+    auraTopTracksTitle = "High-Affinity Tracks",
+    auraRecentSessionsTitle = "Recent Sessions",
+    auraSessionTracksFmt = "%d played • %d completed",
+    auraSuggestionsTitle = "Explainable Aura Suggestions",
+    auraPlaylistStripTitle = "Aura Picks for You",
+    auraTimeMixTitleFmt = "%s Flow Mix",
+    auraTimeMixReasonFmt = "Based on %d completed listens in this pattern (%d%% match)",
+    auraProfileMatchTitleFmt = "Sound Profile: %s",
+    auraProfileMatchReasonFmt = "Used %d times for this time or device context (%d%% match)",
+    auraArtistFocusTitleFmt = "Focus on %s",
+    auraArtistFocusReasonFmt = "Completed %d times with low skips (%d%% match)",
+    auraConfidenceFmt = "%d%% match",
+    auraApplyBtn = "Apply",
+    auraPlayMixBtn = "Play Mix",
+    auraOpenArtistBtn = "Open Artist",
+    auraDismissBtn = "Dismiss",
+    auraSuggestionAppliedMsg = "Aura suggestion applied at your request",
+    auraResetTitle = "Reset All Aura Data",
+    auraResetSubtitle = "Permanently wipe local sessions, events & learned preferences",
+    auraResetBtn = "Reset Data",
+    auraResetConfirmTitle = "Wipe all Aura data?",
+    auraResetConfirmBody = "This deletes all locally recorded Aura sessions and preference signals. Your songs, playlists, and favorites remain untouched.",
+    auraResetSuccessMsg = "All Aura data cleared",
+    notifAudioChannelName = "Audio Playback",
+    notifAudioChannelDesc = "Controls for Sonva background audio playback",
+    notifAudioStandbyStatus = "Ready for audio playback",
+    notifPlaybackStatusPaused = "Paused",
+    notifPlaybackStatusBuffering = "Buffering...",
+    notifActionPlay = "Play",
+    notifActionPause = "Pause",
+    notifActionNext = "Next",
+    notifActionPrevious = "Previous",
+    notifEchoChannelName = "New Music Alerts",
+    notifEchoChannelNameWithToneFmt = "New Music Alerts • %s",
+    notifEchoChannelDesc = "Audio alerts when new tracks are detected in your Sonva library",
+    notifEchoSilentChannelName = "New Music Alerts (Silent)",
+    notifEchoSilentChannelDesc = "Silent alerts when new tracks are detected in your Sonva library",
+    notifEchoNewTrackLabel = "New track added",
+    notifEchoNewTracksTwoTitle = "2 New Tracks Added",
+    notifEchoNewTracksTitleFmt = "%d New Tracks Added",
+    notifEchoNewTracksMoreFmt = "%d New Tracks Added",
+    notifEchoTrackAndMoreFmt = "%s & more",
+    notifUnknownTrack = "Unknown Track",
+    notifUnknownArtist = "Unknown Artist",
   ),
 )
 
@@ -1076,9 +1434,9 @@ val FrenchSonvaStrings = SonvaStrings(
   editLyrics = "Modifier les paroles",
   noLyricsFound = "Aucune parole locale trouvée pour ce titre",
   searchOnlineLyrics = "Rechercher en ligne",
-  searchGoogle = "Rechercher sur Google",
-  searchGenius = "Rechercher sur Genius",
-  translateLyrics = "Traduire",
+  searchGoogle = "Google (lien externe)",
+  searchGenius = "Genius (lien externe)",
+  translateLyrics = "Traduire via Google (externe)",
   trackDetails = "Infos du titre",
   clearLyrics = "Supprimer les paroles personnalisées",
   lyricsSavedMsg = "Paroles enregistrées",
@@ -1141,6 +1499,8 @@ val FrenchSonvaStrings = SonvaStrings(
   playNow = "Lire maintenant",
   playNext = "Lire ensuite",
   artistRoleLabel = "Artiste",
+  openArtistPage = "Ouvrir l'artiste",
+  openPlaylistView = "Voir la liste",
   songCountLabel = "titres",
   playlistItemUnit = "éléments",
   createPlaylistSubtitle = "Créez une liste de lecture selon vos envies",
@@ -1337,6 +1697,94 @@ val FrenchSonvaStrings = SonvaStrings(
     actionUnavailableMsg = "Aucune application compatible trouvée pour cette action.",
     shareFailedMsg = "Impossible de partager ce fichier.",
     previewFailedMsg = "Impossible de prévisualiser cet extrait audio.",
+    videoAudioSubtitlesTitle = "Audio & Sous-titres",
+    videoAudioTracksLabel = "Piste audio",
+    videoSubtitlesLabel = "Sous-titres (CC)",
+    videoSubtitlesOff = "Sous-titres désactivés",
+    videoLoadExternalSub = "Importer sous-titre (.srt / .vtt)",
+    videoNoTracksDetected = "Flux par défaut uniquement",
+    videoBackgroundPlayLabel = "Lecture en arrière-plan",
+    videoBackgroundPlayOn = "Lecture arrière-plan activée",
+    videoBackgroundPlayOff = "Lecture arrière-plan désactivée",
+    videoPipLabel = "Incrustation (PiP)",
+    videoProToolsTitle = "Outils vidéo pro",
+    videoAudioBoostLabel = "Amplification audio",
+    videoNightModeLabel = "Filtre nuit confortable",
+    videoMirrorLabel = "Miroir horizontal",
+    videoAutoPlayNextLabel = "Lecture auto suivante",
+    videoAbLoopLabel = "Boucle A-B",
+    videoAbSetA = "Point A",
+    videoAbSetB = "Point B",
+    videoAbClear = "Effacer",
+    videoMediaInfoLabel = "Informations média",
+    videoQueueTitle = "Liste des vidéos",
+    videoResetZoom = "Réinitialiser zoom",
+    videoTempBoostLabel = "Vitesse 2x",
+    auraSettingsTitle = "SONVA Aura (Intelligence locale)",
+    auraSettingsSubtitle = "Tendances d'écoute, horaires et suggestions explicables",
+    auraScreenTitle = "Profil SONVA Aura",
+    auraLearningToggleTitle = "Apprentissage adaptatif local",
+    auraLearningToggleSubtitle = "Analyser vos habitudes sur l'appareil uniquement",
+    auraPrivacyBadgeTitle = "100 % local & Coffre exclu",
+    auraPrivacyBadgeBody = "Aucune donnée ne quitte l'appareil. Le coffre vidéo masqué n'est jamais suivi.",
+    auraListeningMinutesFmt = "%d min audio",
+    auraVideoMinutesFmt = "%d min vidéo",
+    auraSessionsCountFmt = "%d sessions",
+    auraCompletedSkipsFmt = "%d terminés • %d passés",
+    auraNoDataYet = "Écoutez quelques titres pour créer votre profil local privé.",
+    auraTimeProfileTitle = "Écoute selon le moment",
+    auraBucketMorning = "Matin",
+    auraBucketAfternoon = "Après-midi",
+    auraBucketEvening = "Soir",
+    auraBucketNight = "Nuit",
+    auraWeekdayLabel = "Semaine : %d min",
+    auraWeekendLabel = "Week-end : %d min",
+    auraPeakTimeFmt = "Créneau favori : %s",
+    auraTopArtistsTitle = "Artistes les plus écoutés",
+    auraTopTracksTitle = "Titres appréciés",
+    auraRecentSessionsTitle = "Sessions récentes",
+    auraSessionTracksFmt = "%d lus • %d terminés",
+    auraSuggestionsTitle = "Suggestions Aura explicables",
+    auraPlaylistStripTitle = "Sélections Aura pour vous",
+    auraTimeMixTitleFmt = "Mix %s suggéré",
+    auraTimeMixReasonFmt = "Basé sur %d écoutes complètes sur ce créneau (%d %%)",
+    auraProfileMatchTitleFmt = "Profil audio : %s",
+    auraProfileMatchReasonFmt = "Utilisé %d fois dans ce contexte (%d %%)",
+    auraArtistFocusTitleFmt = "Focus sur %s",
+    auraArtistFocusReasonFmt = "Écouté %d fois sans saut répété (%d %%)",
+    auraConfidenceFmt = "%d %% affinité",
+    auraApplyBtn = "Appliquer",
+    auraPlayMixBtn = "Lire le mix",
+    auraOpenArtistBtn = "Ouvrir l'artiste",
+    auraDismissBtn = "Ignorer",
+    auraSuggestionAppliedMsg = "Suggestion Aura appliquée selon votre choix",
+    auraResetTitle = "Effacer toutes les données Aura",
+    auraResetSubtitle = "Supprimer sessions, événements et préférences apprises",
+    auraResetBtn = "Tout effacer",
+    auraResetConfirmTitle = "Effacer tout le profil Aura ?",
+    auraResetConfirmBody = "Supprime uniquement les statistiques et signaux Aura locaux. Vos titres et favoris sont conservés.",
+    auraResetSuccessMsg = "Toutes les données Aura ont été effacées",
+    notifAudioChannelName = "Lecture audio",
+    notifAudioChannelDesc = "Contrôles de lecture audio en arrière-plan pour Sonva",
+    notifAudioStandbyStatus = "Prêt pour la lecture audio",
+    notifPlaybackStatusPaused = "En pause",
+    notifPlaybackStatusBuffering = "Chargement...",
+    notifActionPlay = "Lire",
+    notifActionPause = "Pause",
+    notifActionNext = "Suivant",
+    notifActionPrevious = "Précédent",
+    notifEchoChannelName = "Alertes nouveaux titres",
+    notifEchoChannelNameWithToneFmt = "Alertes nouveaux titres • %s",
+    notifEchoChannelDesc = "Alertes audio lorsqu'un nouveau titre est ajouté à votre bibliothèque Sonva",
+    notifEchoSilentChannelName = "Alertes nouveaux titres (Silencieux)",
+    notifEchoSilentChannelDesc = "Alertes silencieuses lorsqu'un nouveau titre est ajouté à votre bibliothèque Sonva",
+    notifEchoNewTrackLabel = "Nouveau titre ajouté",
+    notifEchoNewTracksTwoTitle = "2 nouveaux titres ajoutés",
+    notifEchoNewTracksTitleFmt = "%d nouveaux titres ajoutés",
+    notifEchoNewTracksMoreFmt = "%d nouveaux titres ajoutés",
+    notifEchoTrackAndMoreFmt = "%s et plus",
+    notifUnknownTrack = "Piste inconnue",
+    notifUnknownArtist = "Artiste inconnu",
   ),
 )
 

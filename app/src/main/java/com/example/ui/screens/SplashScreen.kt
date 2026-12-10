@@ -406,7 +406,7 @@ private fun ColumnScope.SplashContent(
     if (intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
       intrinsic.width / intrinsic.height
     } else {
-      7332f / 1520f
+      1200f / 249f
     }
   }
   Image(

@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -109,6 +110,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -128,6 +131,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.model.AudioTrack
 import com.example.data.model.SonvaThemeMode
@@ -141,6 +146,100 @@ import java.util.Random
 
 val SonvaActionPillCornerRadius = 14.dp
 val SonvaActionPillShape = RoundedCornerShape(SonvaActionPillCornerRadius)
+
+@Composable
+fun sonvaActionPillFill(glass: SonvaGlassTokens = LocalSonvaGlass.current): Color {
+  return when (glass.themeMode) {
+    SonvaThemeMode.LIGHT -> Color.White
+    SonvaThemeMode.DARK -> Color(0xFF121215)
+    SonvaThemeMode.COLORFUL -> Color(0xFF1F2238).copy(alpha = 0.86f)
+  }
+}
+
+@Composable
+fun RowScope.SonvaPlayShuffleButtons(
+  onPlayAll: () -> Unit,
+  onShuffleAll: () -> Unit,
+  playTestTag: String,
+  shuffleTestTag: String,
+) {
+  val strings = LocalSonvaStrings.current
+  val glass = LocalSonvaGlass.current
+  val accent = MaterialTheme.colorScheme.primary
+  val actionPillFill = sonvaActionPillFill(glass)
+
+  GlassCard(
+    shape = SonvaActionPillShape,
+    fillColor = actionPillFill,
+    borderColor = glass.cardBorder,
+    onClick = onPlayAll,
+    modifier = Modifier
+      .weight(1f)
+      .heightIn(min = 48.dp)
+      .testTag(playTestTag),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .padding(horizontal = 12.dp, vertical = 11.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.PlayArrow,
+        contentDescription = null,
+        tint = accent,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(Modifier.width(6.dp))
+      Text(
+        text = strings.playAll,
+        style = MaterialTheme.typography.labelLarge,
+        color = accent,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+
+  GlassCard(
+    shape = SonvaActionPillShape,
+    fillColor = actionPillFill,
+    borderColor = glass.cardBorder,
+    onClick = onShuffleAll,
+    modifier = Modifier
+      .weight(1f)
+      .heightIn(min = 48.dp)
+      .testTag(shuffleTestTag),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .padding(horizontal = 12.dp, vertical = 11.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Shuffle,
+        contentDescription = null,
+        tint = accent,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(Modifier.width(6.dp))
+      Text(
+        text = strings.shuffleAll,
+        style = MaterialTheme.typography.labelLarge,
+        color = accent,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
 
 @Immutable
 data class SonvaBevelGlassStyle(
@@ -709,13 +808,24 @@ fun AlbumArtImage(
   size: Dp = 52.dp,
   cornerRadius: Dp = 12.dp,
 ) {
+  val context = LocalContext.current
+  val density = LocalDensity.current
   val shape = RoundedCornerShape(cornerRadius)
-  val modelData: Any? = remember(artUri) {
+  val targetPx = remember(size, density.density) {
+    with(density) { size.roundToPx().coerceIn(64, 1024) }
+  }
+  val modelData: ImageRequest? = remember(artUri, targetPx, context) {
     val clean = artUri?.trim().orEmpty()
-    when {
-      clean.isEmpty() -> null
-      clean.startsWith("/") -> File(clean)
-      else -> Uri.parse(clean)
+    if (clean.isEmpty()) {
+      null
+    } else {
+      val data: Any = if (clean.startsWith("/")) File(clean) else Uri.parse(clean)
+      ImageRequest.Builder(context)
+        .data(data)
+        .size(targetPx, targetPx)
+        .precision(Precision.INEXACT)
+        .memoryCacheKey("art:$clean:$targetPx")
+        .build()
     }
   }
 

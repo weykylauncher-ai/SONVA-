@@ -25,8 +25,8 @@ import com.example.security.PinHashRecord
 import com.example.security.UnsealResult
 import com.example.security.VaultLockoutRecord
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,10 +34,23 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
+
+private data class VideoDisplayRequest(
+  val videos: List<VideoItem>,
+  val query: String,
+  val sortSpec: VideoSortSpec,
+  val savedOrder: List<String>,
+  val optimisticOrder: List<String>?,
+)
 
 sealed interface PinVerifyResult {
   data object Success : PinVerifyResult
@@ -64,7 +77,7 @@ class VideoLibraryController(
   private val context: Context,
   private val prefs: UserPreferencesRepository,
   private val scope: CoroutineScope,
-  private val sealer: KeystoreSealer = AndroidKeystoreSealer(),
+  private val sealer: KeystoreSealer = defaultSealerForTesting ?: AndroidKeystoreSealer(),
   private val elapsedMsProvider: () -> Long = { HiddenVaultCrypto.currentElapsedMs() },
   private val bootCountProvider: () -> Int = { HiddenVaultCrypto.currentBootCount(context) },
   private val biometricAvailableProvider: () -> Boolean = { checkBiometricAvailable(context) },
@@ -74,8 +87,10 @@ class VideoLibraryController(
   private val uriAccessibilityChecker: (VideoIdentityRecord) -> Boolean = { rec ->
     MediaStoreRepository.canReadVideoUri(context, rec.lastKnownUri)
   },
+  private val computeDispatcher: CoroutineDispatcher? = null,
 ) {
   private val stateMutex = Mutex()
+  private val videoSyncSeq = AtomicLong(0L)
   private var lockoutTickerJob: Job? = null
 
   private val _videoAccessState = MutableStateFlow(MediaStoreRepository.getVideoAccessState(context))
@@ -131,14 +146,35 @@ class VideoLibraryController(
     orderCoordinator.optimisticOrderKeys,
   ) { videos, query, sortSpec, savedOrder, optimisticOrder ->
     orderCoordinator.onSavedOrderObserved(savedOrder)
-    orderCoordinator.computeDisplayedVideos(
+    VideoDisplayRequest(
       videos = videos,
       query = query,
       sortSpec = sortSpec,
       savedOrder = savedOrder,
       optimisticOrder = optimisticOrder,
     )
-  }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+  }
+    .distinctUntilChanged { old, new ->
+      if (old.videos !== new.videos) return@distinctUntilChanged false
+      if (old.query != new.query || old.sortSpec != new.sortSpec) return@distinctUntilChanged false
+      if (new.sortSpec.field == VideoSortField.MANUAL_DEFAULT && new.query.isBlank()) {
+        old.savedOrder == new.savedOrder && old.optimisticOrder == new.optimisticOrder
+      } else {
+        true
+      }
+    }
+    .map { req ->
+      orderCoordinator.computeDisplayedVideos(
+        videos = req.videos,
+        query = req.query,
+        sortSpec = req.sortSpec,
+        savedOrder = req.savedOrder,
+        optimisticOrder = req.optimisticOrder,
+      )
+    }
+    .let { flow -> if (computeDispatcher != null) flow.flowOn(computeDispatcher) else flow }
+    .distinctUntilChanged()
+    .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
   // Independent Hidden Videos state & ordering coordinator
   private val _hiddenViewMode = MutableStateFlow(VideoViewMode.LIST)
@@ -165,14 +201,35 @@ class VideoLibraryController(
     hiddenOrderCoordinator.optimisticOrderKeys,
   ) { videos, query, sortSpec, savedOrder, optimisticOrder ->
     hiddenOrderCoordinator.onSavedOrderObserved(savedOrder)
-    hiddenOrderCoordinator.computeDisplayedVideos(
+    VideoDisplayRequest(
       videos = videos,
       query = query,
       sortSpec = sortSpec,
       savedOrder = savedOrder,
       optimisticOrder = optimisticOrder,
     )
-  }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+  }
+    .distinctUntilChanged { old, new ->
+      if (old.videos !== new.videos) return@distinctUntilChanged false
+      if (old.query != new.query || old.sortSpec != new.sortSpec) return@distinctUntilChanged false
+      if (new.sortSpec.field == VideoSortField.MANUAL_DEFAULT && new.query.isBlank()) {
+        old.savedOrder == new.savedOrder && old.optimisticOrder == new.optimisticOrder
+      } else {
+        true
+      }
+    }
+    .map { req ->
+      hiddenOrderCoordinator.computeDisplayedVideos(
+        videos = req.videos,
+        query = req.query,
+        sortSpec = req.sortSpec,
+        savedOrder = req.savedOrder,
+        optimisticOrder = req.optimisticOrder,
+      )
+    }
+    .let { flow -> if (computeDispatcher != null) flow.flowOn(computeDispatcher) else flow }
+    .distinctUntilChanged()
+    .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
   val hiddenVideos: StateFlow<List<VideoItem>> = displayedHiddenVideos
 
@@ -297,10 +354,12 @@ class VideoLibraryController(
     forceFullReconcile: Boolean = false,
     markExistingNeedsVerification: Boolean = false,
   ) {
+    val syncToken = videoSyncSeq.incrementAndGet()
     val access = MediaStoreRepository.getVideoAccessState(context)
     _videoAccessState.value = access
     if (access == VideoAccessState.DENIED) {
       val records = prefs.getVideoIdentityRecordsSnapshot()
+      if (videoSyncSeq.get() != syncToken) return
       _scannedVideos.value = emptyList()
       lastConnectedVolumes = emptySet()
       lastFullReconciledVolumes = emptySet()
@@ -322,13 +381,19 @@ class VideoLibraryController(
       existingVideos = _scannedVideos.value,
       forceFullReconcile = forceFullReconcile,
     )
+    if (videoSyncSeq.get() != syncToken) return
     _videoAccessState.value = scanResult.accessState
-    _scannedVideos.value = scanResult.videos
+    if (_scannedVideos.value != scanResult.videos) {
+      _scannedVideos.value = scanResult.videos
+    }
     lastConnectedVolumes = scanResult.connectedVolumes
     lastFullReconciledVolumes = scanResult.fullReconciledVolumes
-    prefs.saveVideoVolumeSyncStates(scanResult.updatedVolumeStates)
+    if (scanResult.updatedVolumeStates != savedVolStates) {
+      prefs.saveVideoVolumeSyncStates(scanResult.updatedVolumeStates)
+    }
 
     val existingRecords = prefs.getVideoIdentityRecordsSnapshot()
+    if (videoSyncSeq.get() != syncToken) return
     val shouldMarkVerify = markExistingNeedsVerification || scanResult.versionChanged
     applyReconciliation(
       existingRecords = existingRecords,
@@ -339,6 +404,7 @@ class VideoLibraryController(
       markNeedsVerification = shouldMarkVerify,
     )
 
+    if (videoSyncSeq.get() != syncToken) return
     // Queue background SHA-256 verification cleanly without blocking UI or manual drag-and-drop
     val updatedRecords = prefs.getVideoIdentityRecordsSnapshot()
     val toHash = updatedRecords
@@ -385,27 +451,51 @@ class VideoLibraryController(
     stateMutex.withLock {
       val currentManual = savedManualOrder.value
       val currentHiddenManual = savedHiddenManualOrder.value
-      val result = VideoIdentityEngine.reconcileLibrary(
-        existingRecords = existingRecords,
-        scannedVideos = scannedVideos,
-        connectedVolumes = connectedVolumes,
-        fullReconciledVolumes = fullReconciledVolumes,
-        accessState = accessState,
-        manualOrderKeys = currentManual,
-        hiddenManualOrderKeys = currentHiddenManual,
-        markExistingNeedsVerification = markNeedsVerification,
-        uriAccessibilityChecker = uriAccessibilityChecker,
-      )
-      prefs.saveVideoIdentityRecords(result.records)
+      val result = if (computeDispatcher != null) {
+        withContext(computeDispatcher) {
+          VideoIdentityEngine.reconcileLibrary(
+            existingRecords = existingRecords,
+            scannedVideos = scannedVideos,
+            connectedVolumes = connectedVolumes,
+            fullReconciledVolumes = fullReconciledVolumes,
+            accessState = accessState,
+            manualOrderKeys = currentManual,
+            hiddenManualOrderKeys = currentHiddenManual,
+            markExistingNeedsVerification = markNeedsVerification,
+            uriAccessibilityChecker = uriAccessibilityChecker,
+          )
+        }
+      } else {
+        VideoIdentityEngine.reconcileLibrary(
+          existingRecords = existingRecords,
+          scannedVideos = scannedVideos,
+          connectedVolumes = connectedVolumes,
+          fullReconciledVolumes = fullReconciledVolumes,
+          accessState = accessState,
+          manualOrderKeys = currentManual,
+          hiddenManualOrderKeys = currentHiddenManual,
+          markExistingNeedsVerification = markNeedsVerification,
+          uriAccessibilityChecker = uriAccessibilityChecker,
+        )
+      }
+      if (result.records != existingRecords) {
+        prefs.saveVideoIdentityRecords(result.records)
+      }
       if (result.manualOrderKeys != currentManual && result.manualOrderKeys.isNotEmpty()) {
         prefs.saveVideoManualOrder(result.manualOrderKeys)
       }
       if (result.hiddenManualOrderKeys != currentHiddenManual && result.hiddenManualOrderKeys.isNotEmpty()) {
         prefs.saveHiddenVideoManualOrder(result.hiddenManualOrderKeys)
       }
-      _visibleVideosRaw.value = result.visibleVideos
-      _hiddenVideosRaw.value = result.hiddenVideos
-      _ambiguousMatches.value = result.ambiguousMatches
+      if (_visibleVideosRaw.value != result.visibleVideos) {
+        _visibleVideosRaw.value = result.visibleVideos
+      }
+      if (_hiddenVideosRaw.value != result.hiddenVideos) {
+        _hiddenVideosRaw.value = result.hiddenVideos
+      }
+      if (_ambiguousMatches.value != result.ambiguousMatches) {
+        _ambiguousMatches.value = result.ambiguousMatches
+      }
     }
   }
 
@@ -1115,6 +1205,10 @@ class VideoLibraryController(
   }
 
   companion object {
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    internal var defaultSealerForTesting: KeystoreSealer? = null
+
     fun checkBiometricAvailable(context: Context): Boolean {
       val manager = BiometricManager.from(context)
       val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
